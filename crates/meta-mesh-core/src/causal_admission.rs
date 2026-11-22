@@ -143,7 +143,10 @@ pub fn validate_authored_automation_change(
         return Err("Authored Automation admission requires exactly one new change".into());
     }
     let change = changes.into_iter().next().ok_or("Missing authored Automation change")?;
-    if change.deps().iter().copied().collect::<BTreeSet<_>>() != heads.iter().copied().collect() {
+    // Automerge can also include the author's previous change, even when an
+    // admitted head already descends from it. Exactly one change is new here.
+    let dependencies: BTreeSet<_> = change.deps().iter().copied().collect();
+    if heads.iter().any(|hash| !dependencies.contains(hash)) {
         return Err("Authored Automation change must extend every admitted head".into());
     }
     let node = ChangeNode { hash: change.hash().to_string(),
