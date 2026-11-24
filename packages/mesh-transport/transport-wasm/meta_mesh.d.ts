@@ -395,6 +395,7 @@ export class WasmStateCore {
     static encodeMeshHandshake(frame_type: string, secret: string, raw: any): Uint8Array;
     static encodeWorkspaceSet(entries: any): Uint8Array;
     static evaluateCausalAdmission(raw: any): any;
+    static evaluateCausalAdmissionExtension(base_document: Uint8Array, trusted_decisions: any, raw: any): any;
     static hasAuthorityConflict(raw: any): boolean;
     static hasConflictingOwnershipTransfers(records: any): boolean;
     static hasLeftWorkspace(credential: any, person_id: string, grant: any): boolean;
@@ -468,6 +469,7 @@ export class WasmStateCore {
     static signDurableAck(seed: Uint8Array, signer_key_id: string, payload: any): any;
     static summarizeSuccession(policy: any, claims: any, votes: any, transfers: any, revocations: any, epoch: number): any;
     static transitionOutboxClaim(current: any, input: any): any;
+    static validateAuthoredAutomationChange(base_document: Uint8Array, raw: any): any;
     static validateCoownershipLedger(raw: any): any;
     static validateDeviceRoute(route: any): void;
     static validateDeviceRoutePayload(payload: any): void;
@@ -929,6 +931,7 @@ export interface InitOutput {
     readonly wasmstatecore_encodeMeshHandshake: (a: number, b: number, c: number, d: number, e: any) => [number, number, number, number];
     readonly wasmstatecore_encodeWorkspaceSet: (a: any) => [number, number, number, number];
     readonly wasmstatecore_evaluateCausalAdmission: (a: any) => [number, number, number];
+    readonly wasmstatecore_evaluateCausalAdmissionExtension: (a: number, b: number, c: any, d: any) => [number, number, number];
     readonly wasmstatecore_hasAuthorityConflict: (a: any) => [number, number, number];
     readonly wasmstatecore_hasConflictingOwnershipTransfers: (a: any) => [number, number, number];
     readonly wasmstatecore_hasLeftWorkspace: (a: any, b: number, c: number, d: any) => [number, number, number];
@@ -989,6 +992,7 @@ export interface InitOutput {
     readonly wasmstatecore_signDurableAck: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly wasmstatecore_summarizeSuccession: (a: any, b: any, c: any, d: any, e: any, f: number) => [number, number, number];
     readonly wasmstatecore_transitionOutboxClaim: (a: any, b: any) => [number, number, number];
+    readonly wasmstatecore_validateAuthoredAutomationChange: (a: number, b: number, c: any) => [number, number, number];
     readonly wasmstatecore_validateCoownershipLedger: (a: any) => [number, number, number];
     readonly wasmstatecore_validateDeviceRoute: (a: any) => [number, number];
     readonly wasmstatecore_validateDeviceRoutePayload: (a: any) => [number, number];

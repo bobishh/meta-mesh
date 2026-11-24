@@ -181,6 +181,76 @@ fn authored_automation_admission_matches_full_policy_for_move_and_forbidden_root
 }
 
 #[test]
+fn received_automation_suffix_preserves_complete_base_and_matches_full_move_policy() {
+    for forbidden_root in [false, true] {
+        let mut fixture = SourceFixture::new(2);
+        fixture.card("lead");
+        fixture.owner_commit();
+        let base_document = fixture.doc.save();
+        fixture.move_card();
+        if forbidden_root {
+            fixture.doc.put(ROOT, "title", "Forbidden settings change").unwrap();
+        }
+        let (_, input) = fixture.input();
+        let mut base_input = input.clone();
+        base_input.snapshot.document = base_document.clone();
+        base_input.records.truncate(1);
+        let base = evaluate_causal_admission(base_input).unwrap();
+        let full = evaluate_causal_admission(input.clone()).unwrap();
+        let extension = evaluate_causal_admission_extension(&base_document, base.decisions, input);
+        if forbidden_root {
+            assert!(full.decisions.iter().any(|decision| matches!(decision.status, CausalAdmissionStatus::Quarantined { .. })));
+            assert!(extension.unwrap_err().starts_with("Causal admission extension is not applicable:"));
+        } else {
+            let extension = extension.unwrap();
+            assert_eq!(extension.reused_changes, 2);
+            assert_eq!(extension.evaluated_changes, 1);
+            assert_eq!(extension.plan, full);
+        }
+    }
+}
+
+#[test]
+fn received_linear_suffix_with_a_crafted_parent_conflict_requires_full_admission() {
+    let mut fixture = SourceFixture::new(2);
+    fixture.card("lead");
+    fixture.owner_commit();
+    fixture.move_card();
+    let (_, base_input) = fixture.input();
+    let base = evaluate_causal_admission(base_input.clone()).unwrap();
+    assert!(base.decisions.iter().all(|decision| matches!(decision.status, CausalAdmissionStatus::Admitted { .. })));
+    let base_document = base_input.snapshot.document.clone();
+    let mut branch = AutoCommit::load(&base_document).unwrap().fork();
+    let entities = branch.get(ROOT, "entities").unwrap().unwrap().1;
+    let card = branch.get(entities, "card").unwrap().unwrap().1;
+    let placement = branch.get(card, "placement").unwrap().unwrap().1;
+    branch.put(placement, "parentId", "rejected").unwrap();
+    let (owner, seed, device, certificates) = authority([211; 32], [212; 32]);
+    branch.commit_with(CommitOptions::default().with_message(serde_json::json!({
+        "version": 1, "personId": owner.person_id, "deviceId": device,
+    }).to_string()));
+    let mut raw = AutoCommit::load(&base_document).unwrap();
+    let mut crafted = branch.get_changes(&raw.get_heads()).remove(0).decode();
+    crafted.hash = None;
+    for operation in &mut crafted.operations {
+        if matches!(&operation.key, automerge::legacy::Key::Map(key) if key == "parentId") {
+            operation.pred = vec![].into();
+        }
+    }
+    let crafted = Change::from(crafted);
+    let hash = crafted.hash().to_string();
+    raw.apply_changes(vec![crafted]).unwrap();
+    assert!(projected_item_has_parent_conflict(&raw, "card"));
+    let mut input = base_input;
+    input.records.push(change_proof(&owner, &seed, &device, &certificates, &[hash], None));
+    input.snapshot.document = raw.save();
+    let full = evaluate_causal_admission(input.clone()).unwrap();
+    assert!(full.decisions.iter().any(|decision| !matches!(decision.status, CausalAdmissionStatus::Admitted { .. })));
+    let extension = evaluate_causal_admission_extension(&base_document, base.decisions, input);
+    assert!(extension.unwrap_err().starts_with("Causal admission extension is not applicable:"));
+}
+
+#[test]
 fn authored_automation_admission_requires_all_heads_and_allows_redundant_actor_dependency() {
     for stale in [false, true] {
         let mut fixture = SourceFixture::new(2);

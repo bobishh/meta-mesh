@@ -37,6 +37,20 @@ async function fixtures() {
 }
 
 describe("causal admission through actual WASM", () => {
+  it("Given a host-admitted base, when one editor change arrives, then reuse the base through the generated WASM extension ABI", async () => {
+    const f = await fixtures()
+    const state = meshRustRuntime().state
+    const baseDocument = Automerge.save(f.base)
+    const base = state.evaluateCausalAdmission({ records: [f.genesisProof],
+      snapshot: { ...f.snapshot, document: Array.from(baseDocument) }, nowMs: 0 }) as Plan
+    const input = { records: [f.editorProof, f.genesisProof], snapshot: f.snapshot, nowMs: 0 }
+    const full = state.evaluateCausalAdmission(input) as Plan
+    const extension = state.evaluateCausalAdmissionExtension(baseDocument, base.decisions, input)
+    expect(extension.reusedChanges).toBe(1)
+    expect(extension.evaluatedChanges).toBe(1)
+    expect(extension.plan).toEqual(full)
+  })
+
   it("Given a far-future admitted edit, when owner writes a causal successor, then timestamp cannot lock the title", async () => {
     const f = await fixtures()
     const next = Automerge.change(Automerge.clone(f.edited), { time: -10_000, message: JSON.stringify({

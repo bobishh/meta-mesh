@@ -62,6 +62,19 @@ pub struct CausalAdmissionDecision {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CausalAdmissionExtension {
+    pub plan: CausalAdmissionPlan,
+    pub reused_changes: usize,
+    pub evaluated_changes: usize,
+}
+
+struct AdmittedPrefix {
+    heads: Vec<automerge::ChangeHash>,
+    decisions: Vec<CausalAdmissionDecision>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum CausalAdmissionStatus {
     Admitted { role: WorkspaceRole },
@@ -110,7 +123,45 @@ const MAX_CAUSAL_ADMISSION_BYTES: usize = 256 * 1024 * 1024;
 pub fn evaluate_causal_admission(
     input: CausalAdmissionInput,
 ) -> Result<CausalAdmissionPlan, String> {
-    evaluate_causal_admission_inner(input, None)
+    evaluate_causal_admission_inner(input, None, None)
+}
+
+/// Check an append-only suffix of a host-owned, fully admitted document.
+/// The host must verify its retained admission and exact unchanged authority,
+/// history basis and proof records before calling. Peer-provided classifications
+/// cannot establish this trust. Like authored Automation admission, this API
+/// validates new changes against an already admitted base rather than proving
+/// the base again. An inapplicable extension requires ordinary full admission.
+pub fn evaluate_causal_admission_extension(
+    base_document: &[u8],
+    decisions: Vec<CausalAdmissionDecision>,
+    input: CausalAdmissionInput,
+) -> Result<CausalAdmissionExtension, String> {
+    if base_document.len() > MAX_CAUSAL_ADMISSION_BYTES || !input.pending_change_bytes.is_empty() {
+        return Err(extension_not_applicable("base or pending evidence is unsupported"));
+    }
+    let mut base = AutoCommit::load(base_document)
+        .map_err(|_| extension_not_applicable("admitted base document is invalid"))?;
+    let heads = base.get_heads();
+    let hashes = base.get_changes_meta(&[]).into_iter().map(|change| change.hash.to_string()).collect::<HashSet<_>>();
+    let classified = decisions.iter().map(|decision| decision.hash.clone()).collect::<HashSet<_>>();
+    if heads.is_empty() || hashes != classified || classified.len() != decisions.len()
+        || decisions.iter().any(|decision| !matches!(decision.status, CausalAdmissionStatus::Admitted { .. }))
+    {
+        return Err(extension_not_applicable("base classification must exactly cover admitted history"));
+    }
+    drop(base);
+    let reused_changes = decisions.len();
+    let plan = evaluate_causal_admission_inner(input, None, Some(AdmittedPrefix { heads, decisions }))?;
+    Ok(CausalAdmissionExtension {
+        evaluated_changes: plan.decisions.len() - reused_changes,
+        reused_changes,
+        plan,
+    })
+}
+
+fn extension_not_applicable(reason: &str) -> String {
+    format!("Causal admission extension is not applicable: {reason}")
 }
 
 /// Validate a locally authored Automation change extending a previously admitted
@@ -186,12 +237,13 @@ pub(crate) fn evaluate_causal_admission_from_history_basis(
     if trusted_basis_hash.is_empty() {
         return Err("History basis admission requires a verified basis hash".into());
     }
-    evaluate_causal_admission_inner(input, Some(trusted_basis_hash))
+    evaluate_causal_admission_inner(input, Some(trusted_basis_hash), None)
 }
 
 fn evaluate_causal_admission_inner(
     input: CausalAdmissionInput,
     trusted_basis_hash: Option<&str>,
+    prefix: Option<AdmittedPrefix>,
 ) -> Result<CausalAdmissionPlan, String> {
     if input.records.len() > 20_000 {
         return Err("Too many workspace change authorizations".into());
@@ -216,7 +268,17 @@ fn evaluate_causal_admission_inner(
     }
     let mut raw = AutoCommit::load(&input.snapshot.document)
         .map_err(|_| "Invalid workspace authority document".to_string())?;
-    let mut changes = raw.get_changes(&[]);
+    if let Some(prefix) = &prefix {
+        if prefix.heads.iter().any(|head| raw.get_change_meta_by_hash(head).is_none()) {
+            return Err(extension_not_applicable("new document does not retain its admitted base"));
+        }
+    }
+    let mut changes = raw.get_changes(prefix.as_ref().map_or(&[], |prefix| prefix.heads.as_slice()));
+    if prefix.as_ref().is_some_and(|prefix| prefix.decisions.iter()
+        .any(|decision| matches!(decision.status, CausalAdmissionStatus::Admitted { role: WorkspaceRole::Automation })))
+    {
+        require_parent_conflict_free_suffix(&raw, &changes)?;
+    }
     // Loaded history is large even when its serialized snapshot is tiny.
     // Release it before authority verification loads the same snapshot.
     drop(raw);
@@ -233,7 +295,7 @@ fn evaluate_causal_admission_inner(
             changes.push(change);
         }
     }
-    if changes.len() > 1_000_000 {
+    if changes.len().saturating_add(prefix.as_ref().map_or(0, |prefix| prefix.decisions.len())) > 1_000_000 {
         return Err("Workspace change history exceeds size limit".into());
     }
     let nodes = changes
@@ -254,6 +316,11 @@ fn evaluate_causal_admission_inner(
         .iter()
         .map(|node| (node.hash.as_str(), node))
         .collect::<HashMap<_, _>>();
+    let base_statuses = prefix.as_ref().map(|prefix| prefix.decisions.iter()
+        .map(|decision| (decision.hash.clone(), decision.status.clone())).collect::<HashMap<_, _>>()).unwrap_or_default();
+    if let Some(prefix) = &prefix {
+        require_append_only_suffix(&nodes, &by_hash, &prefix.heads)?;
+    }
     let all_hashes = nodes
         .iter()
         .map(|node| node.hash.clone())
@@ -280,6 +347,9 @@ fn evaluate_causal_admission_inner(
             .cloned()
             .collect::<Vec<_>>();
         if covered.is_empty() {
+            if record.signed.payload.hashes.iter().any(|hash| base_statuses.contains_key(hash)) {
+                verified_authorizations.push(record.clone());
+            }
             continue;
         }
         let admitted =
@@ -377,6 +447,7 @@ fn evaluate_causal_admission_inner(
             )
         })
         .collect::<HashMap<_, _>>();
+    statuses.extend(base_statuses);
     let mut application_source_creations = HashMap::<String, (Vec<String>, Option<ObjId>)>::new();
     let mut entities_map_rebindings = HashMap::<String, ObjId>::new();
 
@@ -397,7 +468,7 @@ fn evaluate_causal_admission_inner(
             if node
                 .dependencies
                 .iter()
-                .any(|dependency| !by_hash.contains_key(dependency.as_str()))
+                .any(|dependency| !by_hash.contains_key(dependency.as_str()) && !statuses.contains_key(dependency))
             {
                 statuses.insert(
                     node.hash.clone(),
@@ -443,6 +514,9 @@ fn evaluate_causal_admission_inner(
                         admission_document(&mut raw, &input.snapshot.document)?,
                         node,
                     ) {
+                        if prefix.is_some() {
+                            return Err(extension_not_applicable("workspace entity-map replacement requires full admission"));
+                        }
                         entities_map_rebindings.insert(node.hash.clone(), previous_entities_id);
                     }
                     let mut source_views = None;
@@ -573,6 +647,7 @@ fn evaluate_causal_admission_inner(
 
     // Scoped checks need history, but projection construction does not.
     drop(raw);
+    require_admitted_extension(prefix.is_some(), &statuses)?;
     // A verified snapshot already contains the exact authorized projection.
     // Replay is required only for excluded/pending changes or move conflicts.
     if !has_pending_bytes
@@ -582,7 +657,6 @@ fn evaluate_causal_admission_inner(
         && automation_effects.values().all(|effect| !effect.moved)
     {
         return Ok(admission_plan(
-            &nodes,
             statuses,
             verified_authorizations,
             input.snapshot.document,
@@ -619,6 +693,7 @@ fn evaluate_causal_admission_inner(
             },
         );
     }
+    require_admitted_extension(prefix.is_some(), &statuses)?;
     loop {
         let mut changed = false;
         for node in &nodes {
@@ -659,7 +734,6 @@ fn evaluate_causal_admission_inner(
     }
 
     Ok(admission_plan(
-        &nodes,
         statuses,
         verified_authorizations,
         authorized.save(),
@@ -667,21 +741,14 @@ fn evaluate_causal_admission_inner(
 }
 
 fn admission_plan(
-    nodes: &[ChangeNode],
-    mut statuses: HashMap<String, CausalAdmissionStatus>,
+    statuses: HashMap<String, CausalAdmissionStatus>,
     verified_authorizations: Vec<IncomingWorkspaceChangeAuthorization>,
     authorized_document: Vec<u8>,
 ) -> CausalAdmissionPlan {
     CausalAdmissionPlan {
         decisions: {
-            let mut decisions = nodes
-                .iter()
-                .map(|node| CausalAdmissionDecision {
-                    hash: node.hash.clone(),
-                    status: statuses
-                        .remove(&node.hash)
-                        .expect("status for every change"),
-                })
+            let mut decisions = statuses.into_iter()
+                .map(|(hash, status)| CausalAdmissionDecision { hash, status })
                 .collect::<Vec<_>>();
             decisions.sort_by(|left, right| left.hash.cmp(&right.hash));
             decisions
@@ -689,6 +756,55 @@ fn admission_plan(
         verified_authorizations,
         authorized_document,
     }
+}
+
+fn require_admitted_extension(extension: bool, statuses: &HashMap<String, CausalAdmissionStatus>) -> Result<(), String> {
+    if extension && statuses.values().any(|status| !matches!(status, CausalAdmissionStatus::Admitted { .. })) {
+        return Err(extension_not_applicable("new evidence requires rebuilding the authorized projection"));
+    }
+    Ok(())
+}
+
+fn require_parent_conflict_free_suffix(raw: &AutoCommit, changes: &[Change]) -> Result<(), String> {
+    use automerge::legacy::{Key, ObjectId};
+    for change in changes {
+        if change.len() > 32_768 {
+            return Err(extension_not_applicable("large suffix requires full conflict admission"));
+        }
+        for operation in change.decode().operations {
+            if !matches!(&operation.key, Key::Map(key) if key == "parentId") { continue; }
+            let object = match operation.obj {
+                ObjectId::Root => ROOT,
+                ObjectId::Id(id) => raw.import_obj(&format!("{}@{}", id.counter(), id.actor()))
+                    .map_err(|_| extension_not_applicable("parent operation target is unavailable"))?,
+            };
+            if raw.get_all(&object, "parentId").is_ok_and(|values| values.len() > 1) {
+                return Err(extension_not_applicable("parent conflict can reclassify prior Automation moves"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn require_append_only_suffix(
+    nodes: &[ChangeNode],
+    by_hash: &HashMap<&str, &ChangeNode>,
+    base_heads: &[automerge::ChangeHash],
+) -> Result<(), String> {
+    let included = nodes.iter().map(|node| node.hash.clone()).collect::<HashSet<_>>();
+    let ordered = ordered_admitted_hashes(nodes.iter().map(|node| (node.hash.as_str(), node.dependencies.as_slice())), &included)
+        .map_err(|_| extension_not_applicable("new changes do not form an admitted suffix"))?;
+    let mut frontier = base_heads.iter().map(ToString::to_string).collect::<Vec<_>>();
+    for hash in ordered {
+        let node = by_hash[hash.as_str()];
+        // A chain cannot introduce a concurrent parent conflict that would
+        // retroactively reclassify a previously admitted Automation move.
+        if frontier.iter().any(|head| !node.dependencies.contains(head)) {
+            return Err(extension_not_applicable("new changes do not linearly extend every admitted base head"));
+        }
+        frontier = vec![hash];
+    }
+    Ok(())
 }
 
 /// Orders admitted changes in deterministic dependency layers. Building each

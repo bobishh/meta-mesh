@@ -212,6 +212,44 @@ fn valid_owner_application_source_creation_is_admitted() {
 }
 
 #[test]
+fn a_crafted_conflict_on_an_unchanged_source_value_requires_full_admission() {
+    let (mut doc, owner, seed, device, certificates, _) = source_base();
+    add_valid_source(&mut doc, &owner, &device, "existing");
+    let base_document = doc.save();
+    let base_records = proof_set(&mut doc, &owner, &seed, &device, &certificates);
+    let base_input = CausalAdmissionInput {
+        records: base_records, snapshot: snapshot(owner.clone(), base_document.clone()),
+        pending_change_bytes: vec![], now_ms: 0,
+    };
+    let base = evaluate_causal_admission(base_input.clone()).unwrap();
+    assert!(base.decisions.iter().all(|decision| matches!(decision.status, CausalAdmissionStatus::Admitted { .. })));
+    let entities = doc.get(ROOT, "entities").unwrap().unwrap().1;
+    let source = doc.get(entities, "application-source:existing").unwrap().unwrap().1;
+    doc.put(source, "data", "temporary replacement").unwrap();
+    commit_owner_edit(&mut doc, &owner, &device);
+    let mut raw = AutoCommit::load(&base_document).unwrap();
+    let mut crafted = doc.get_changes(&raw.get_heads()).remove(0).decode();
+    crafted.hash = None;
+    let digest = URL_SAFE_NO_PAD.encode(Sha256::digest("role details".as_bytes()));
+    for operation in &mut crafted.operations {
+        if matches!(&operation.key, automerge::legacy::Key::Map(key) if key == "data") {
+            operation.pred = vec![].into();
+            operation.action = automerge::legacy::OpType::Put(ScalarValue::Str(source_data("role details", &digest, "existing").into()));
+        }
+    }
+    let crafted = Change::from(crafted);
+    let hash = crafted.hash().to_string();
+    raw.apply_changes(vec![crafted]).unwrap();
+    let mut input = base_input;
+    input.records.push(change_proof(&owner, &seed, &device, &certificates, &[hash], None));
+    input.snapshot.document = raw.save();
+    let full = evaluate_causal_admission(input.clone()).unwrap();
+    assert!(full.decisions.iter().any(|decision| !matches!(decision.status, CausalAdmissionStatus::Admitted { .. })));
+    assert!(evaluate_causal_admission_extension(&base_document, base.decisions, input)
+        .unwrap_err().starts_with("Causal admission extension is not applicable:"));
+}
+
+#[test]
 fn version_two_application_source_references_are_admitted_and_bounded() {
     let (mut doc, owner, seed, device, certs, _) = source_base();
     let text = "role details";

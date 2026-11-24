@@ -6,6 +6,9 @@ mod application_source_tests;
 #[path = "tests/automation_source_tests.rs"]
 mod automation_source_tests;
 
+#[path = "tests/incremental_tests.rs"]
+mod incremental_tests;
+
 use crate::{
     AutomationGrantScope, DEFAULT_SIGNATURE_DOMAIN, DeviceCertificate, DeviceCertificatePayload,
     WorkspaceAuthority, WorkspaceChangeAuthorization, WorkspaceChangeAuthorizationPayload,
@@ -636,7 +639,7 @@ fn concurrent_human_move_wins_over_automation_move_in_causal_projection() {
         .collect::<Vec<_>>();
     let human_hash = human_change.hash().to_string();
     let automation_hash = automation_change.hash().to_string();
-    let result = evaluate_causal_admission(CausalAdmissionInput {
+    let input = CausalAdmissionInput {
         records: vec![
             change_proof(
                 &owner,
@@ -663,11 +666,18 @@ fn concurrent_human_move_wins_over_automation_move_in_causal_projection() {
                 Some(automation_grant),
             ),
         ],
-        snapshot: snapshot(owner, raw_union.save()),
+        snapshot: snapshot(owner.clone(), raw_union.save()),
         pending_change_bytes: vec![],
         now_ms: 100,
-    })
-    .unwrap();
+    };
+    let base_document = base.save();
+    let admitted_base = evaluate_causal_admission(CausalAdmissionInput {
+        records: vec![input.records[0].clone()], snapshot: snapshot(owner, base_document.clone()),
+        pending_change_bytes: vec![], now_ms: 100,
+    }).unwrap();
+    let extension = evaluate_causal_admission_extension(&base_document, admitted_base.decisions, input.clone());
+    assert!(extension.unwrap_err().starts_with("Causal admission extension is not applicable:"));
+    let result = evaluate_causal_admission(input).unwrap();
     assert!(matches!(
         result
             .decisions

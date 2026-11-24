@@ -2845,6 +2845,21 @@ export class WasmStateCore {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * @param {Uint8Array} base_document
+     * @param {any} trusted_decisions
+     * @param {any} raw
+     * @returns {any}
+     */
+    static evaluateCausalAdmissionExtension(base_document, trusted_decisions, raw) {
+        const ptr0 = passArray8ToWasm0(base_document, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmstatecore_evaluateCausalAdmissionExtension(ptr0, len0, trusted_decisions, raw);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * @param {any} raw
      * @returns {boolean}
      */

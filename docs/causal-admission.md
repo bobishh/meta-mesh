@@ -21,6 +21,21 @@ Once dependencies are admitted, missing or incompatible write authority makes
 the change quarantined. Both statuses are reconsidered when evidence changes.
 Invalid signed evidence rejects evaluation; it is not an admitted change.
 
+Hosts with an authenticated local classification can call
+`evaluate_causal_admission_extension` or browser
+`WasmStateCore.evaluateCausalAdmissionExtension(baseDocument, trustedDecisions, input)`.
+The host first verifies the complete admitted base and exact unchanged authority,
+history basis and retained proof evidence. The native reader checks that the
+classification covers the base and that new changes form a linear suffix from all
+base heads. It validates signed provenance and effects for the suffix, returning
+`plan`, `reusedChanges` and `evaluatedChanges`.
+
+A fork before the base frontier, entity-map replacement, pending evidence or an
+excluded suffix returns an error beginning `Causal admission extension is not
+applicable:`. The host then performs full admission. Changes to authority or
+retained proof evidence also require full admission. Hosts authenticate the local
+base through their durable admission cache before using this trusted-base API.
+
 ## Revocation and renewed access
 
 A signed revocation preserves old-grant history inside its frontier. Old-grant
@@ -51,9 +66,9 @@ cannot confer write authority here.
 
 Evaluation accepts at most 256 MiB of raw plus pending change bytes, 64 MiB of
 serialized write-proof records, 20,000 proof records and 1,000,000 changes.
-These are rejection bounds, not a latency guarantee. The evaluator performs a
-complete history replay; transport policy packaging and incremental projection
-are separate work.
+These are rejection bounds, not a latency guarantee. Full evaluation replays the
+complete history. Trusted-base extension reuses previous decisions and evaluates
+the causally appended suffix.
 
 See [bounded model and conformance](../formal/CausalAdmission.md). Applications
 own durable raw/view storage, retries, review UI and capability negotiation.
