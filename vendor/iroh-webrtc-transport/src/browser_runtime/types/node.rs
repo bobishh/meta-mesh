@@ -1,3 +1,4 @@
+use iroh::RelayUrl;
 #[cfg(test)]
 use iroh::EndpointId;
 #[cfg(test)]
@@ -16,6 +17,7 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub(in crate::browser_runtime) struct BrowserRuntimeNodeConfig {
+    pub(in crate::browser_runtime) relay_urls: Option<Vec<RelayUrl>>,
     pub(in crate::browser_runtime) accept_queue_capacity: usize,
     pub(in crate::browser_runtime) session_config: WebRtcSessionConfig,
     pub(in crate::browser_runtime) transport_config: WebRtcTransportConfig,
@@ -29,6 +31,12 @@ pub(in crate::browser_runtime) struct BrowserRuntimeNodeConfig {
 
 impl BrowserRuntimeNodeConfig {
     pub(in crate::browser_runtime) fn validate(&self) -> BrowserRuntimeResult<()> {
+        if self.relay_urls.as_ref().is_some_and(Vec::is_empty) {
+            return Err(BrowserRuntimeError::new(
+                BrowserRuntimeErrorCode::SpawnFailed,
+                "The relay allowlist cannot be empty",
+            ));
+        }
         if self.accept_queue_capacity == 0 {
             return Err(BrowserRuntimeError::new(
                 BrowserRuntimeErrorCode::SpawnFailed,
@@ -51,6 +59,7 @@ impl BrowserRuntimeNodeConfig {
 impl Default for BrowserRuntimeNodeConfig {
     fn default() -> Self {
         Self {
+            relay_urls: None,
             accept_queue_capacity: DEFAULT_BROWSER_ACCEPT_QUEUE_CAPACITY,
             session_config: WebRtcSessionConfig::default(),
             transport_config: WebRtcTransportConfig::default(),

@@ -67,7 +67,7 @@ async fn prepare_protocol_transport_inner(
     let start = node.allocate_dial_start(remote, alpn, transport_intent)?;
     let session_key = BrowserSessionKey::new(start.session_key.clone())?;
     let session_key_string = session_key.as_str().to_owned();
-    let endpoint = Endpoint::builder(iroh::endpoint::presets::N0)
+    let endpoint = node.relay_endpoint_builder()
         .bind()
         .await
         .map_err(|err| {
@@ -77,7 +77,7 @@ async fn prepare_protocol_transport_inner(
             )
         })?;
     let bootstrap_stream =
-        BootstrapStream::connect(&endpoint, remote_addr.clone(), BootstrapConfig::default())
+        BootstrapStream::connect(&endpoint, node.relay_target(remote_addr.clone()), BootstrapConfig::default())
             .await
             .map_err(|err| {
                 BrowserRuntimeError::new(

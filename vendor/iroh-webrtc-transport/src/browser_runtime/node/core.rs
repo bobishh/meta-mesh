@@ -79,6 +79,7 @@ impl BrowserRuntimeNode {
             MemoryLookup::with_provenance("iroh_webrtc_transport_protocol_sessions");
 
         Ok(Self {
+            relay_urls: config.relay_urls.map(Arc::from),
             inner: Arc::new(Mutex::new(BrowserRuntimeNodeInner {
                 secret_key,
                 endpoint_id,
@@ -235,8 +236,7 @@ impl BrowserRuntimeNode {
                 self.protocol_transport_hook(),
             )
         };
-        let mut relay_builder =
-            Endpoint::builder(iroh::endpoint::presets::N0).secret_key(secret_key.clone());
+        let mut relay_builder = self.relay_endpoint_builder().secret_key(secret_key.clone());
         if low_latency_quic_acks {
             tracing::debug!(
                 target: "iroh_webrtc_transport::browser_runtime::node",
@@ -452,7 +452,7 @@ impl BrowserRuntimeNode {
             "dialing Iroh relay application connection"
         );
         let connection = endpoint
-            .connect(remote_addr, alpn.as_bytes())
+            .connect(self.relay_target(remote_addr), alpn.as_bytes())
             .await
             .map_err(|err| {
                 tracing::debug!(
@@ -570,6 +570,25 @@ impl BrowserRuntimeNode {
             Some(session_key.clone()),
             false,
         )
+    }
+
+    pub(in crate::browser_runtime) fn relay_endpoint_builder(&self) -> iroh::endpoint::Builder {
+        let builder = Endpoint::builder(iroh::endpoint::presets::N0);
+        if let Some(urls) = &self.relay_urls {
+            builder
+                .clear_address_lookup()
+                .relay_mode(RelayMode::custom(urls.iter().cloned()))
+        } else {
+            builder
+        }
+    }
+
+    pub(in crate::browser_runtime) fn relay_target(&self, advertised: EndpointAddr) -> EndpointAddr {
+        if let Some(urls) = &self.relay_urls {
+            EndpointAddr::from_parts(advertised.id, urls.iter().cloned().map(TransportAddr::Relay))
+        } else {
+            advertised
+        }
     }
 
     pub(in crate::browser_runtime) fn relay_endpoint(&self) -> BrowserRuntimeResult<Endpoint> {

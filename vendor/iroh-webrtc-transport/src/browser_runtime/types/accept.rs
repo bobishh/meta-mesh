@@ -30,6 +30,15 @@ pub(crate) struct BrowserConnectionInfo {
     pub(crate) session_key: Option<String>,
 }
 
+impl BrowserConnectionInfo {
+    pub(crate) fn transport_name(&self) -> &'static str {
+        match self.transport {
+            BrowserResolvedTransport::WebRtc => "webrtc",
+            BrowserResolvedTransport::IrohRelay => "irohRelay",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BrowserAcceptRegistrationInfo {

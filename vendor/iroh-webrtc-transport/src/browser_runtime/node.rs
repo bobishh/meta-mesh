@@ -6,6 +6,7 @@ const BROWSER_STREAM_IO_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone)]
 pub(in crate::browser_runtime) struct BrowserRuntimeNode {
     inner: Arc<Mutex<BrowserRuntimeNodeInner>>,
+    relay_urls: Option<Arc<[RelayUrl]>>,
 }
 
 impl std::fmt::Debug for BrowserRuntimeNode {

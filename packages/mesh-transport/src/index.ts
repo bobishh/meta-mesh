@@ -13,6 +13,7 @@ export type IrohStream = {
 }
 
 export type IrohConnection = {
+  readonly transport?: string
   readonly remoteEndpointId?: string
   openStream(): Promise<IrohStream>
   acceptStream(): Promise<IrohStream>
@@ -83,6 +84,7 @@ export type MeshStream = {
 }
 
 export type MeshConnection = {
+  readonly transport?: string
   readonly remoteEndpointId?: string
   openStream(): Promise<MeshStream>
   acceptStream(): Promise<MeshStream>
@@ -268,6 +270,7 @@ export function meshNetworkConnection(connection: IrohConnection,
   }
   return {
     ...connection,
+    transport: connection.transport,
     remoteEndpointId: connection.remoteEndpointId,
     openStream: async () => { assertOpen(); const value = await meshNetworkIO(connection.openStream()); assertOpen(); return stream(value) },
     acceptStream: async () => { assertOpen(); const value = await meshNetworkIO(connection.acceptStream()); assertOpen(); return stream(value) },

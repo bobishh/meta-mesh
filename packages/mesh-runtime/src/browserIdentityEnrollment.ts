@@ -246,6 +246,7 @@ export async function createBrowserIdentityEnrollmentHost(options: {
   certificates: readonly DeviceCertificate[]
   transportSeed: Uint8Array
   origin: string
+  relayUrls?: string[]
   signal?: AbortSignal
 }): Promise<BrowserIdentityEnrollmentHost> {
   const origin = new URL(options.origin)
@@ -255,7 +256,7 @@ export async function createBrowserIdentityEnrollmentHost(options: {
   }
   const transport = await import("@meta-uber/mesh-transport/transport-wasm")
   await initializePairing(transport as BrowserPairingModule)
-  const node = await transport.BrowserNode.start(new Uint8Array(options.transportSeed))
+  const node = await transport.BrowserNode.start(new Uint8Array(options.transportSeed), options.relayUrls)
   let relayUrl: string
   try { relayUrl = await waitForRelayUrl(node, { signal: options.signal }) }
   catch (error) { await node.close("Identity relay address unavailable").catch(() => undefined); throw error }

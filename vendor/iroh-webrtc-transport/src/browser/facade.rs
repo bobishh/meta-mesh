@@ -155,12 +155,19 @@ struct BrowserWebRtcNodeInner {
 pub struct BrowserWebRtcNodeBuilder {
     config: BrowserWebRtcNodeConfig,
     secret_key: SecretKey,
+    relay_urls: Option<Vec<RelayUrl>>,
     facade_alpns: Vec<String>,
     benchmark_echo_alpns: Vec<String>,
     protocols: BrowserProtocolRegistry,
 }
 
 impl BrowserWebRtcNodeBuilder {
+    /// Use only these relay URLs for registration, signaling and relay data.
+    pub fn relay_urls(mut self, urls: Vec<RelayUrl>) -> Self {
+        self.relay_urls = Some(urls);
+        self
+    }
+
     pub fn accept_facade(mut self, alpn: impl AsRef<[u8]>) -> Self {
         self.facade_alpns
             .push(String::from_utf8_lossy(alpn.as_ref()).into_owned());
@@ -207,6 +214,7 @@ impl BrowserWebRtcNode {
         BrowserWebRtcNodeBuilder {
             config,
             secret_key,
+            relay_urls: None,
             facade_alpns: Vec::new(),
             benchmark_echo_alpns: Vec::new(),
             protocols: BrowserProtocolRegistry::new(),
@@ -398,17 +406,24 @@ pub struct BrowserWebRtcConnection {
     node: Rc<BrowserWebRtcNodeInner>,
     connection_key: String,
     remote_endpoint_id: String,
+    transport: &'static str,
     alpn: String,
 }
 
 impl BrowserWebRtcConnection {
     fn from_result(node: Rc<BrowserWebRtcNodeInner>, result: BrowserConnectionInfo) -> Self {
+        let transport = result.transport_name();
         Self {
             node,
             connection_key: result.connection_key,
             remote_endpoint_id: result.remote_endpoint,
+            transport,
             alpn: result.alpn,
         }
+    }
+
+    pub fn transport(&self) -> &'static str {
+        self.transport
     }
 
     pub fn remote_endpoint_id(&self) -> &str {
@@ -519,6 +534,7 @@ impl BrowserRuntime {
             builder.config.protocol_transport_preference.as_intent(),
             builder.facade_alpns.clone(),
             builder.benchmark_echo_alpns.clone(),
+            builder.relay_urls.clone(),
         )
         .await
     }

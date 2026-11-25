@@ -78,6 +78,7 @@ impl BrowserRuntime {
         protocol_transport_intent: BootstrapTransportIntent,
         facade_alpns: Vec<String>,
         benchmark_echo_alpns: Vec<String>,
+        relay_urls: Option<Vec<RelayUrl>>,
     ) -> Result<BrowserNodeInfo, JsValue> {
         start_bootstrap_accept_loop(
             self.core.clone(),
@@ -90,6 +91,7 @@ impl BrowserRuntime {
             protocol_transport_intent,
             facade_alpns,
             benchmark_echo_alpns,
+            relay_urls,
         )
         .map_err(|err| runtime_error_to_js(err))?;
         let result = self
@@ -366,8 +368,12 @@ fn browser_runtime_config(
     protocol_transport_intent: BootstrapTransportIntent,
     facade_alpns: Vec<String>,
     benchmark_echo_alpns: Vec<String>,
+    relay_urls: Option<Vec<RelayUrl>>,
 ) -> BrowserRuntimeResult<BrowserRuntimeNodeConfig> {
-    let mut config = BrowserRuntimeNodeConfig::default();
+    let mut config = BrowserRuntimeNodeConfig {
+        relay_urls,
+        ..Default::default()
+    };
     if !stun_urls.is_empty() {
         config.session_config = WebRtcSessionConfig::direct_stun(stun_urls).map_err(|err| {
             BrowserRuntimeError::new(BrowserRuntimeErrorCode::InvalidStunUrl, err.to_string())

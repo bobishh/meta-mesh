@@ -24,6 +24,7 @@ export class BrowserConnection {
     close(): Promise<void>;
     openStream(): Promise<BrowserStream>;
     readonly remoteEndpointId: string;
+    readonly transport: string;
 }
 
 export class BrowserNode {
@@ -34,7 +35,7 @@ export class BrowserNode {
     close(reason?: string | null): Promise<void>;
     dial(remote_endpoint: string): Promise<BrowserConnection>;
     dialRelay(remote_endpoint: string, relay_url?: string | null): Promise<BrowserConnection>;
-    static start(secret?: Uint8Array | null): Promise<BrowserNode>;
+    static start(secret?: Uint8Array | null, relay_urls?: string[] | null): Promise<BrowserNode>;
     waitForRelayUrl(): Promise<string>;
     readonly endpointId: string;
     readonly relayUrl: string | undefined;
@@ -703,13 +704,14 @@ export interface InitOutput {
     readonly browserconnection_close: (a: number) => any;
     readonly browserconnection_openStream: (a: number) => any;
     readonly browserconnection_remoteEndpointId: (a: number) => [number, number];
+    readonly browserconnection_transport: (a: number) => [number, number];
     readonly browsernode_accept: (a: number) => any;
     readonly browsernode_close: (a: number, b: number, c: number) => any;
     readonly browsernode_dial: (a: number, b: number, c: number) => any;
     readonly browsernode_dialRelay: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly browsernode_endpointId: (a: number) => [number, number];
     readonly browsernode_relayUrl: (a: number) => [number, number];
-    readonly browsernode_start: (a: number, b: number) => any;
+    readonly browsernode_start: (a: number, b: number, c: number, d: number) => any;
     readonly browsernode_waitForRelayUrl: (a: number) => any;
     readonly browserstream_closeSend: (a: number) => any;
     readonly browserstream_read: (a: number, b: number) => any;

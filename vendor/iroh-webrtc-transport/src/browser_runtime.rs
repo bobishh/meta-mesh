@@ -13,7 +13,7 @@ use std::{
 };
 
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, SecretKey, TransportAddr,
+    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr,
     address_lookup::memory::MemoryLookup,
     endpoint::{Connection, RecvStream, SendStream},
     protocol::{AcceptError, DynProtocolHandler, ProtocolHandler, Router},

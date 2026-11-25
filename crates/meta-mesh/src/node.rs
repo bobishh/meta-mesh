@@ -1,6 +1,6 @@
 #![cfg(target_family = "wasm")]
 
-use iroh::SecretKey;
+use iroh::{RelayUrl, SecretKey};
 use iroh_webrtc_transport::browser::{
     BrowserDialOptions, BrowserWebRtcAcceptor, BrowserWebRtcConnection, BrowserWebRtcNode,
     BrowserWebRtcNodeConfig, BrowserWebRtcStream,
@@ -21,7 +21,10 @@ pub struct BrowserNode {
 #[wasm_bindgen]
 impl BrowserNode {
     #[wasm_bindgen(js_name = start)]
-    pub async fn start(secret: Option<Vec<u8>>) -> Result<BrowserNode, JsValue> {
+    pub async fn start(
+        secret: Option<Vec<u8>>,
+        relay_urls: Option<Vec<String>>,
+    ) -> Result<BrowserNode, JsValue> {
         crate::browser_tracing::install_browser_transport_tracing();
         let secret_key = match secret {
             Some(mut bytes) => {
@@ -37,10 +40,16 @@ impl BrowserNode {
             }
             None => SecretKey::generate(),
         };
-        let inner = BrowserWebRtcNode::builder(BrowserWebRtcNodeConfig::default(), secret_key)
-            .accept_facade(ALPN)
-            .spawn()
-            .await?;
+        let mut builder = BrowserWebRtcNode::builder(BrowserWebRtcNodeConfig::default(), secret_key)
+            .accept_facade(ALPN);
+        if let Some(urls) = relay_urls {
+            let urls = urls.into_iter().map(|url| {
+                url.parse::<RelayUrl>()
+                    .map_err(|err| JsError::new(&format!("Invalid Iroh relay URL: {err}")))
+            }).collect::<Result<Vec<_>, _>>()?;
+            builder = builder.relay_urls(urls);
+        }
+        let inner = builder.spawn().await?;
         Ok(Self { inner })
     }
 
@@ -139,6 +148,11 @@ pub struct BrowserConnection {
 
 #[wasm_bindgen]
 impl BrowserConnection {
+    #[wasm_bindgen(getter, js_name = transport)]
+    pub fn transport(&self) -> String {
+        self.inner.transport().to_owned()
+    }
+
     #[wasm_bindgen(getter, js_name = remoteEndpointId)]
     pub fn remote_endpoint_id(&self) -> String {
         self.inner.remote_endpoint_id().to_owned()
@@ -428,5 +442,5 @@ impl BrowserStream {
 
 #[wasm_bindgen]
 pub async fn start_browser_node(secret: Option<Vec<u8>>) -> Result<BrowserNode, JsValue> {
-    BrowserNode::start(secret).await
+    BrowserNode::start(secret, None).await
 }

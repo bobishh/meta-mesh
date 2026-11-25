@@ -85,7 +85,7 @@ pub(super) async fn dial_application_connection(
     let session_key_string = session_key.as_str().to_owned();
     let endpoint = node.relay_endpoint()?;
     let bootstrap_stream =
-        BootstrapStream::connect(&endpoint, remote_addr.clone(), BootstrapConfig::default())
+        BootstrapStream::connect(&endpoint, node.relay_target(remote_addr.clone()), BootstrapConfig::default())
             .await
             .map_err(|err| {
                 tracing::debug!(

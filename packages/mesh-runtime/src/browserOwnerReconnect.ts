@@ -51,6 +51,7 @@ export type StartBrowserOwnerReconnectHostOptions = {
   expectedOwner: { personId: string; publicKey: string }
   readSource(peer: OwnerReconnectAuthenticatedPeer): OwnerReconnectSourceState | Promise<OwnerReconnectSourceState>
   ensureCurrent?(): void | Promise<void>
+  relayUrls?: string[]
   signal?: AbortSignal
 }
 
@@ -63,6 +64,7 @@ export type ConnectBrowserOwnerReconnectOptions = {
   commit(workspace: VerifiedOwnerReconnectWorkspace, history: OwnerReconnectHistoryReader): void | Promise<void>
   knownWorkspaceAuthority?: unknown
   ensureCurrent?(): void | Promise<void>
+  relayUrls?: string[]
   signal?: AbortSignal
 }
 
@@ -76,7 +78,7 @@ export async function startBrowserOwnerReconnectHost(options: StartBrowserOwnerR
   const authority = await currentView(options.profile, options.authorityView)
   await authorizeIdentityDataDevice(authority, options.profile.device.deviceId)
   const transport = await initializeBrowserIdentityRuntime()
-  const node = await transport.BrowserNode.start(randomBytes(32))
+  const node = await transport.BrowserNode.start(randomBytes(32), options.relayUrls)
   let relayUrl: string
   let acceptor: Acceptor
   try {
@@ -122,7 +124,7 @@ export async function connectBrowserOwnerReconnect(options: ConnectBrowserOwnerR
   await ensureCurrent(options.ensureCurrent, options.signal)
   const ownerView = await currentView(options.profile, options.authorityView)
   const transport = await initializeBrowserIdentityRuntime()
-  const node = await transport.BrowserNode.start(randomBytes(32))
+  const node = await transport.BrowserNode.start(randomBytes(32), options.relayUrls)
   let raw: IrohConnection | undefined
   try {
     const relay = await waitForRelayUrl(node, { timeoutMs: 10_000, signal: options.signal })

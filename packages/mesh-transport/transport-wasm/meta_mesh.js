@@ -89,6 +89,21 @@ export class BrowserConnection {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
     }
+    /**
+     * @returns {string}
+     */
+    get transport() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.browserconnection_transport(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
 }
 if (Symbol.dispose) BrowserConnection.prototype[Symbol.dispose] = BrowserConnection.prototype.free;
 
@@ -179,12 +194,15 @@ export class BrowserNode {
     }
     /**
      * @param {Uint8Array | null} [secret]
+     * @param {string[] | null} [relay_urls]
      * @returns {Promise<BrowserNode>}
      */
-    static start(secret) {
+    static start(secret, relay_urls) {
         var ptr0 = isLikeNone(secret) ? 0 : passArray8ToWasm0(secret, wasm.__wbindgen_malloc);
         var len0 = WASM_VECTOR_LEN;
-        const ret = wasm.browsernode_start(ptr0, len0);
+        var ptr1 = isLikeNone(relay_urls) ? 0 : passArrayJsValueToWasm0(relay_urls, wasm.__wbindgen_malloc);
+        var len1 = WASM_VECTOR_LEN;
+        const ret = wasm.browsernode_start(ptr0, len0, ptr1, len1);
         return ret;
     }
     /**
