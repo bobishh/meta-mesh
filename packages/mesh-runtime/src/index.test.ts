@@ -67,8 +67,8 @@ describe("MeshHandshakeCodec", () => {
 })
 
 function rustReplacesSession(
-  previous: { remoteIssuedAt: string; remoteRouteSequence?: number; direction: "incoming" | "outgoing" },
-  candidate: { remoteIssuedAt: string; remoteRouteSequence?: number; direction: "incoming" | "outgoing" },
+  previous: { remoteIssuedAt: string; remoteRouteSequence?: number; webRtc?: boolean; direction: "incoming" | "outgoing" },
+  candidate: { remoteIssuedAt: string; remoteRouteSequence?: number; webRtc?: boolean; direction: "incoming" | "outgoing" },
   preferred: "incoming" | "outgoing",
 ) {
   const runtime = createMeshRuntime()
@@ -80,6 +80,15 @@ function rustReplacesSession(
 }
 
 describe("Canonical session replacement policy", () => {
+  it("Given a relay session on the current route, when WebRTC connects, then upgrade and keep it across later relay dials", () => {
+    const current = { remoteIssuedAt: "2026-09-14T12:00:00.000Z", remoteRouteSequence: 4, direction: "incoming" as const }
+    const direct = { ...current, webRtc: true }
+    const relay = { ...current, webRtc: false }
+
+    expect(rustReplacesSession(relay, direct, "incoming")).toBe(true)
+    expect(rustReplacesSession(direct, { ...relay, direction: "outgoing" }, "outgoing")).toBe(false)
+  })
+
   it("Given simultaneous dials converge, when the same session arrives again, then only the preferred direction replaces its duplicate", () => {
     const current = { remoteIssuedAt: "2026-09-14T12:00:00.000Z", direction: "incoming" as const }
 

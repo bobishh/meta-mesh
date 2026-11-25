@@ -106,6 +106,8 @@ pub struct SessionCandidate {
     pub connection_id: String,
     pub remote_issued_at: String,
     pub remote_route_sequence: Option<u64>,
+    #[serde(default)]
+    pub web_rtc: bool,
     pub direction: SessionDirection,
 }
 
@@ -117,6 +119,8 @@ pub struct RuntimeSession {
     pub connection_id: String,
     pub remote_issued_at: String,
     pub remote_route_sequence: Option<u64>,
+    #[serde(default)]
+    pub web_rtc: bool,
     pub direction: SessionDirection,
     pub generation: u64,
 }
@@ -461,6 +465,7 @@ impl MeshRuntimeState {
                 remote_issued_at: candidate.remote_issued_at,
                 remote_route_sequence: candidate.remote_route_sequence,
                 direction: candidate.direction,
+                web_rtc: candidate.web_rtc,
                 generation,
             },
         );
@@ -498,6 +503,11 @@ fn should_replace_session(
     candidate: &SessionCandidate,
     preferred: SessionDirection,
 ) -> bool {
+    if candidate.remote_route_sequence == previous.remote_route_sequence
+        && candidate.web_rtc != previous.web_rtc
+    {
+        return candidate.web_rtc;
+    }
     if candidate.direction != previous.direction {
         return candidate.direction == preferred;
     }
@@ -749,6 +759,7 @@ mod tests {
             connection_id: connection.into(),
             remote_issued_at: "2026-09-21T00:00:00Z".into(),
             remote_route_sequence: Some(sequence),
+            web_rtc: false,
             direction,
         }
     }

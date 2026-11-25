@@ -821,6 +821,7 @@ mod tests {
                         connection_id: connection_id.clone(),
                         remote_issued_at: "2026-09-25T00:00:00Z".into(),
                         remote_route_sequence: Some(*generation),
+                        web_rtc: false,
                         direction: SessionDirection::Outgoing,
                     },
                     SessionDirection::Outgoing,

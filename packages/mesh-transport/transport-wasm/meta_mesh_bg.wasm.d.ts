@@ -41,6 +41,7 @@ export const browsernode_accept: (a: number) => any;
 export const browsernode_close: (a: number, b: number, c: number) => any;
 export const browsernode_dial: (a: number, b: number, c: number) => any;
 export const browsernode_dialRelay: (a: number, b: number, c: number, d: number, e: number) => any;
+export const browsernode_dialWebRtc: (a: number, b: number, c: number) => any;
 export const browsernode_endpointId: (a: number) => [number, number];
 export const browsernode_relayUrl: (a: number) => [number, number];
 export const browsernode_start: (a: number, b: number, c: number, d: number) => any;

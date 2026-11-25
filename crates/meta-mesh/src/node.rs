@@ -81,6 +81,15 @@ impl BrowserNode {
         Ok(BrowserConnection { inner: connection })
     }
 
+    #[wasm_bindgen(js_name = dialWebRtc)]
+    pub async fn dial_web_rtc(&self, remote_endpoint: String) -> Result<BrowserConnection, JsValue> {
+        let inner = self
+            .inner
+            .dial(&remote_endpoint, ALPN, BrowserDialOptions::webrtc_only())
+            .await?;
+        Ok(BrowserConnection { inner })
+    }
+
     #[wasm_bindgen(js_name = dialRelay)]
     pub async fn dial_relay(
         &self,

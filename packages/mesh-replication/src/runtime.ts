@@ -169,6 +169,7 @@ export type RustMeshRuntimeState = {
   sessions(): Array<{
     key: { workspaceId: string; deviceId: string; instanceId: string }
     connectionId: string
+    webRtc?: boolean
     remoteIssuedAt: string
     remoteRouteSequence?: number | null
     direction: "incoming" | "outgoing"

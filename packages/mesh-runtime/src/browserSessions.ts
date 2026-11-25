@@ -35,6 +35,7 @@ type SessionRuntime = {
     connectionId: string
     remoteIssuedAt: string
     remoteRouteSequence?: number
+    webRtc: boolean
     direction: "incoming" | "outgoing"
   }, preferred: "incoming" | "outgoing"): { decision: "accepted" | "rejected"; generation?: number }
   removeSession(key: { workspaceId: string; deviceId: string; instanceId: string }, generation: number): string | null
@@ -119,7 +120,7 @@ export class BrowserMeshSessions<C extends MeshConnection, S extends BrowserMesh
     const admission = this.host.runtime().admitSession({
       key: { workspaceId: input.workspaceId, deviceId: input.deviceId, instanceId: input.instanceId },
       connectionId: input.connectionId, remoteIssuedAt: input.remoteIssuedAt,
-      remoteRouteSequence: input.remoteRouteSequence, direction: input.direction,
+      remoteRouteSequence: input.remoteRouteSequence, direction: input.direction, webRtc: input.connection.transport === "webrtc",
     }, preferred)
     if (admission.decision !== "accepted") {
       this.host.trace("session.rejected", { connectionId: input.connectionId, peerId: short(input.deviceId), direction: input.direction, reason: "duplicate direction" })

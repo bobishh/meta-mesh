@@ -33,6 +33,7 @@ fn tlc_session_edges_conform_to_rust() {
                             connection_id: id.clone(),
                             remote_issued_at: "2026-09-25T00:00:00Z".into(),
                             remote_route_sequence: Some(generation),
+                            web_rtc: false,
                             direction: SessionDirection::Outgoing,
                         },
                         SessionDirection::Outgoing,
