@@ -106,6 +106,7 @@ fn proof(
         public_key: owner.public_key.clone(),
         certificates: signer.certificates.clone(),
         grant: None,
+        automation_operation: None,
     }
 }
 

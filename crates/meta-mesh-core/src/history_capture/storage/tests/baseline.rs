@@ -171,6 +171,7 @@ fn given_native_verified_compact_basis_when_preparing_new_signed_tail_then_admit
             signature: signed_value.signature },
         public_key: source.snapshot.expected_current_owner.public_key.clone(),
         certificates: first.preparation().signer().certificates.clone(), grant: None,
+        automation_operation: None,
     }];
     source.pending_change_bytes.clear();
     let next = crate::history_preparation::prepare_workspace_history_from_basis(

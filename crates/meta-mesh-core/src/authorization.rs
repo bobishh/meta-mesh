@@ -16,7 +16,8 @@ pub enum WorkspaceRole {
 }
 
 /// Bounded authority for an automation integration on one existing board.
-/// `expires_at` is a Unix timestamp in milliseconds.
+/// Legacy approval uses a Unix expiry in milliseconds. Standing approval uses
+/// an explicit service binding and requires a separately verified credential.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AutomationGrantScope {
@@ -24,7 +25,18 @@ pub struct AutomationGrantScope {
     pub board_id: String,
     pub columns: AutomationGrantColumns,
     pub field_ids: Vec<String>,
-    pub expires_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<AutomationServiceBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AutomationServiceBinding {
+    pub version: u8,
+    pub definition_id: String,
+    pub issuer_key_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +50,11 @@ pub struct AutomationGrantColumns {
 }
 
 impl AutomationGrantScope {
+    pub fn is_expired_at(&self, now_ms: i128) -> bool {
+        self.expires_at
+            .is_some_and(|expiry| i128::from(expiry) <= now_ms)
+    }
+
     fn validate(&self) -> Result<(), String> {
         let mut columns = vec![
             &self.columns.lead,
@@ -64,11 +81,27 @@ impl AutomationGrantScope {
         {
             return Err("Invalid automation grant scope".to_string());
         }
+        match (&self.service, self.expires_at) {
+            (None, Some(_)) => {}
+            (Some(service), None) if service.valid() => {}
+            _ => return Err("Invalid automation grant lifetime".to_string()),
+        }
         let mut fields = std::collections::HashSet::new();
         if self.field_ids.iter().any(|field| !fields.insert(field)) {
             return Err("Invalid automation grant scope".to_string());
         }
         Ok(())
+    }
+}
+
+impl AutomationServiceBinding {
+    fn valid(&self) -> bool {
+        let is_id_character = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+        self.version == 1
+            && (1..=128).contains(&self.definition_id.len())
+            && self.definition_id.bytes().all(is_id_character)
+            && self.issuer_key_id.len() == 43
+            && self.issuer_key_id.bytes().all(is_id_character)
     }
 }
 
@@ -97,6 +130,68 @@ impl WorkspaceGrantPayload {
 
 pub type WorkspaceGrant = SignedEnvelope<WorkspaceGrantPayload>;
 
+pub const AUTOMATION_SERVICE_CREDENTIAL_DOMAIN: &str = "MESH-AUTOMATION-SERVICE/1";
+const AUTOMATION_CREDENTIAL_MAX_LIFETIME_MS: u64 = 5 * 60 * 1000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AutomationServiceCredentialPayload {
+    pub kind: String,
+    pub version: u8,
+    pub grant_id: String,
+    pub approval_signature: String,
+    pub device_id: String,
+    pub scope_id: String,
+    pub authority_revision: u64,
+    pub issued_at: u64,
+    pub expires_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<AutomationOperationBinding>,
+}
+
+pub type AutomationServiceCredential = SignedEnvelope<AutomationServiceCredentialPayload>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AutomationOperationKind {
+    WorkspaceChanges,
+    ChatMessage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AutomationOperationBinding {
+    pub kind: AutomationOperationKind,
+    pub signature: String,
+}
+
+impl AutomationOperationBinding {
+    pub fn is_valid(&self) -> bool {
+        self.signature.len() == 86
+            && self
+                .signature
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AutomationOperationEvidence {
+    pub issuer_public_key: String,
+    pub credential: AutomationServiceCredential,
+}
+
+#[derive(Clone, Copy)]
+pub struct AutomationCredentialBinding<'a> {
+    pub workspace_id: &'a str,
+    pub person_id: &'a str,
+    pub device_id: &'a str,
+    pub scope_id: &'a str,
+    pub access_epoch: u64,
+    pub authority_revision: u64,
+}
+
 /// The signed proof a device attaches to a batch of Automerge workspace changes.
 ///
 /// This deliberately contains no local-state assertion such as a claimed role. The
@@ -123,6 +218,8 @@ pub struct IncomingWorkspaceChangeAuthorization {
     pub certificates: Vec<DeviceCertificate>,
     #[serde(default)]
     pub grant: Option<WorkspaceGrant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_operation: Option<AutomationOperationEvidence>,
 }
 
 /// A device revocation and the identity that signed it. The evidence is checked
@@ -260,11 +357,24 @@ pub(crate) fn admit_with_needed_for_causal(
         &incoming.signed,
         DEFAULT_SIGNATURE_DOMAIN,
     )?;
-    let (role, grant_epoch) = context.role_for(
-        &payload.person_id,
-        &payload.device_id,
-        incoming.grant.as_ref(),
-    )?;
+    let (role, grant_epoch) = if let Some(grant) = incoming.grant.as_ref().filter(|grant| {
+        grant
+            .payload
+            .automation
+            .as_ref()
+            .is_some_and(|scope| scope.service.is_some())
+    }) {
+        context.role_for_attested_change(incoming, grant)?
+    } else {
+        if incoming.automation_operation.is_some() {
+            return Err("Operation attestation requires standing service approval".to_string());
+        }
+        context.role_for(
+            &payload.person_id,
+            &payload.device_id,
+            incoming.grant.as_ref(),
+        )?
+    };
     if role == WorkspaceRole::Visitor && !allow_visitor_candidate {
         return Err("Visitors cannot write workspace changes".to_string());
     }
@@ -438,6 +548,60 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
         })
     }
 
+    fn role_for_attested_change(
+        &self,
+        incoming: &IncomingWorkspaceChangeAuthorization,
+        grant: &WorkspaceGrant,
+    ) -> Result<(WorkspaceRole, Option<u64>), String> {
+        let payload = &incoming.signed.payload;
+        let evidence = incoming
+            .automation_operation
+            .as_ref()
+            .ok_or("Standing automation change requires issuer evidence")?;
+        if grant.payload.workspace_id != self.workspace_id
+            || grant.payload.person_id != payload.person_id
+        {
+            return Err("Standing automation approval does not match this change".to_string());
+        }
+        let operation = AutomationOperationBinding {
+            kind: AutomationOperationKind::WorkspaceChanges,
+            signature: incoming.signed.signature.clone(),
+        };
+        for authority in std::iter::once(&self.current_owner).chain(&self.historical_owners) {
+            if authority.person_id != self.current_owner.person_id
+                && !self
+                    .historical_hashes
+                    .get(&authority.person_id)
+                    .is_some_and(|accepted| {
+                        payload.hashes.iter().all(|hash| accepted.contains(hash))
+                    })
+            {
+                continue;
+            }
+            let owner = PublicIdentity {
+                person_id: authority.person_id.clone(),
+                public_key: authority.public_key.clone(),
+                display_name: String::new(),
+            };
+            if verify_automation_operation_evidence(
+                grant,
+                evidence,
+                &operation,
+                &payload.device_id,
+                &owner,
+                &authority.certificates,
+            )
+            .is_ok()
+            {
+                return Ok((
+                    WorkspaceRole::Automation,
+                    Some(grant.payload.effective_access_epoch()),
+                ));
+            }
+        }
+        Err("Standing automation change issuer evidence is invalid".to_string())
+    }
+
     fn role_for(
         &self,
         person_id: &str,
@@ -490,7 +654,7 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
                 .and_then(|grant| grant.payload.automation.as_ref())
                 .ok_or_else(|| "Invalid automation grant scope".to_string())?;
             scope.validate()?;
-            if self.enforce_automation_expiry && i128::from(scope.expires_at) <= self.now_ms {
+            if self.enforce_automation_expiry && scope.is_expired_at(self.now_ms) {
                 return Err("Automation grant has expired".to_string());
             }
             Ok((WorkspaceRole::Automation, Some(epoch)))
@@ -904,6 +1068,159 @@ pub fn verify_workspace_grant(
     owner: &PublicIdentity,
     owner_certificates: &[DeviceCertificate],
 ) -> Result<WorkspaceRole, String> {
+    let role = verify_owner_issued_workspace_grant(
+        grant,
+        workspace_id,
+        member_person_id,
+        owner,
+        owner_certificates,
+    )?;
+    if grant
+        .payload
+        .automation
+        .as_ref()
+        .is_some_and(|scope| scope.service.is_some())
+    {
+        return Err("Standing automation approval requires a service credential".to_string());
+    }
+    Ok(role)
+}
+
+/// Verify owner approval for registration or issuance. Approval alone grants no workspace role.
+pub fn verify_automation_service_approval<'a>(
+    grant: &'a WorkspaceGrant,
+    workspace_id: &str,
+    participant_person_id: &str,
+    owner: &PublicIdentity,
+    owner_certificates: &[DeviceCertificate],
+) -> Result<&'a AutomationServiceBinding, String> {
+    if verify_owner_issued_workspace_grant(
+        grant,
+        workspace_id,
+        participant_person_id,
+        owner,
+        owner_certificates,
+    )? != WorkspaceRole::Automation
+    {
+        return Err("Automation approval is required".to_string());
+    }
+    grant
+        .payload
+        .automation
+        .as_ref()
+        .and_then(|scope| scope.service.as_ref())
+        .ok_or_else(|| "Standing automation approval is required".to_string())
+}
+
+/// Verify the issuer credential against current scope evidence and the exact owner approval.
+/// The caller verifies possession of the bound device key at the operation gate.
+pub fn verify_automation_service_credential(
+    grant: &WorkspaceGrant,
+    credential: &AutomationServiceCredential,
+    issuer_public_key: &str,
+    binding: &AutomationCredentialBinding<'_>,
+    owner: &PublicIdentity,
+    owner_certificates: &[DeviceCertificate],
+    now_ms: u64,
+) -> Result<(), String> {
+    verify_issued_automation_credential(
+        grant,
+        credential,
+        issuer_public_key,
+        binding,
+        owner,
+        owner_certificates,
+        now_ms,
+        None,
+    )
+}
+
+/// Verify a previously attested, exact record. The caller verifies its author signature and causal authority.
+pub fn verify_automation_operation_evidence(
+    grant: &WorkspaceGrant,
+    evidence: &AutomationOperationEvidence,
+    operation: &AutomationOperationBinding,
+    device_id: &str,
+    owner: &PublicIdentity,
+    owner_certificates: &[DeviceCertificate],
+) -> Result<(), String> {
+    if !operation.is_valid() {
+        return Err("Invalid automation operation binding".to_string());
+    }
+    let actual = &evidence.credential.payload;
+    verify_issued_automation_credential(
+        grant,
+        &evidence.credential,
+        &evidence.issuer_public_key,
+        &AutomationCredentialBinding {
+            workspace_id: &grant.payload.workspace_id,
+            person_id: &grant.payload.person_id,
+            device_id,
+            scope_id: &actual.scope_id,
+            access_epoch: grant.payload.effective_access_epoch(),
+            authority_revision: actual.authority_revision,
+        },
+        owner,
+        owner_certificates,
+        actual.issued_at,
+        Some(operation),
+    )
+}
+
+fn verify_issued_automation_credential(
+    grant: &WorkspaceGrant,
+    credential: &AutomationServiceCredential,
+    issuer_public_key: &str,
+    binding: &AutomationCredentialBinding<'_>,
+    owner: &PublicIdentity,
+    owner_certificates: &[DeviceCertificate],
+    now_ms: u64,
+    operation: Option<&AutomationOperationBinding>,
+) -> Result<(), String> {
+    let approved_service = verify_automation_service_approval(
+        grant,
+        binding.workspace_id,
+        binding.person_id,
+        owner,
+        owner_certificates,
+    )?;
+    let actual = &credential.payload;
+    if public_key_id(issuer_public_key)? != approved_service.issuer_key_id
+        || credential.signer_key_id != approved_service.issuer_key_id
+        || actual.kind != "automation-service-credential"
+        || actual.version != 1
+        || actual.operation.as_ref() != operation
+        || actual.grant_id != grant.payload.grant_id
+        || actual.approval_signature != grant.signature
+        || binding.access_epoch != grant.payload.effective_access_epoch()
+        || binding.device_id.is_empty()
+        || actual.device_id != binding.device_id
+        || binding.scope_id.is_empty()
+        || actual.scope_id != binding.scope_id
+        || binding.authority_revision == 0
+        || actual.authority_revision != binding.authority_revision
+        || actual.issued_at > now_ms
+        || actual.expires_at <= now_ms
+        || actual.expires_at.saturating_sub(actual.issued_at)
+            > AUTOMATION_CREDENTIAL_MAX_LIFETIME_MS
+        || !verify_signed_envelope(
+            credential,
+            issuer_public_key,
+            AUTOMATION_SERVICE_CREDENTIAL_DOMAIN,
+        )?
+    {
+        return Err("Invalid or expired automation service credential".to_string());
+    }
+    Ok(())
+}
+
+fn verify_owner_issued_workspace_grant(
+    grant: &WorkspaceGrant,
+    workspace_id: &str,
+    member_person_id: &str,
+    owner: &PublicIdentity,
+    owner_certificates: &[DeviceCertificate],
+) -> Result<WorkspaceRole, String> {
     let payload = &grant.payload;
     if payload.kind != "workspace-grant"
         || payload.version != 1
@@ -1037,6 +1354,7 @@ mod tests {
             public_key: authority.public_key.clone(),
             certificates,
             grant: None,
+            automation_operation: None,
         }
     }
 
@@ -2059,7 +2377,8 @@ mod tests {
                 rejected: "rejected".into(),
             },
             field_ids: vec!["source".into(), "decision".into()],
-            expires_at: 1_800_000_000_000,
+            expires_at: Some(1_800_000_000_000),
+            service: None,
         };
         let payload = WorkspaceGrantPayload {
             kind: "workspace-grant".into(),
@@ -2132,6 +2451,188 @@ mod tests {
     }
 
     #[test]
+    fn given_standing_owner_approval_when_verifying_a_credential_then_require_exact_binding_and_freshness()
+     {
+        let (owner, _, _, certificates) = authority([91; 32], [92; 32]);
+        let credential_seed = [56; 32];
+        let credential_key = public_key_from_seed(&credential_seed).unwrap();
+        let issuer_key_id = public_key_id(&credential_key).unwrap();
+        let payload: WorkspaceGrantPayload = serde_json::from_value(serde_json::json!({
+            "kind": "workspace-grant",
+            "version": 1,
+            "grantId": "service-approval",
+            "workspaceId": "workspace",
+            "personId": "service-person",
+            "role": "automation",
+            "accessEpoch": 1,
+            "automation": {
+                "version": 2,
+                "boardId": "board",
+                "columns": { "lead": "lead", "interview": "interview", "rejected": "rejected" },
+                "fieldIds": ["source"],
+                "service": { "version": 1, "definitionId": "job-intake", "issuerKeyId": issuer_key_id },
+            },
+        })).unwrap();
+        let grant = signed_grant(&[91; 32], &owner.person_id, &payload);
+        let owner = PublicIdentity {
+            person_id: owner.person_id,
+            public_key: owner.public_key,
+            display_name: "Owner".into(),
+        };
+        let binding = AutomationCredentialBinding {
+            workspace_id: "workspace",
+            person_id: "service-person",
+            device_id: "device",
+            scope_id: "scope",
+            access_epoch: 1,
+            authority_revision: 3,
+        };
+        let mut credential_payload = AutomationServiceCredentialPayload {
+            kind: "automation-service-credential".into(),
+            version: 1,
+            grant_id: payload.grant_id.clone(),
+            approval_signature: grant.signature.clone(),
+            device_id: binding.device_id.into(),
+            scope_id: binding.scope_id.into(),
+            authority_revision: 3,
+            issued_at: 1000,
+            expires_at: 2000,
+            operation: None,
+        };
+        let sign = |data: &AutomationServiceCredentialPayload| {
+            let envelope = sign_json_envelope(
+                &credential_seed,
+                serde_json::to_value(data).unwrap(),
+                &issuer_key_id,
+                AUTOMATION_SERVICE_CREDENTIAL_DOMAIN,
+            )
+            .unwrap();
+            serde_json::from_value::<AutomationServiceCredential>(
+                serde_json::to_value(envelope).unwrap(),
+            )
+            .unwrap()
+        };
+        let credential = sign(&credential_payload);
+        let verify = |credential: &AutomationServiceCredential,
+                      now,
+                      binding: &AutomationCredentialBinding<'_>| {
+            verify_automation_service_credential(
+                &grant,
+                credential,
+                &credential_key,
+                binding,
+                &owner,
+                &certificates,
+                now,
+            )
+        };
+
+        assert_eq!(
+            verify_workspace_grant(&grant, "workspace", "service-person", &owner, &certificates)
+                .unwrap_err(),
+            "Standing automation approval requires a service credential",
+        );
+        assert!(verify(&credential, 1500, &binding).is_ok());
+        assert!(verify(&credential, 999, &binding).is_err());
+        assert!(verify(&credential, 2000, &binding).is_err());
+        assert!(
+            verify(
+                &credential,
+                1500,
+                &AutomationCredentialBinding {
+                    authority_revision: 4,
+                    ..binding
+                }
+            )
+            .is_err()
+        );
+        credential_payload.device_id = "different-device".into();
+        assert!(verify(&sign(&credential_payload), 1500, &binding).is_err());
+        credential_payload.device_id = binding.device_id.into();
+        credential_payload.expires_at = 600_001;
+        assert!(verify(&sign(&credential_payload), 1500, &binding).is_err());
+    }
+
+    #[test]
+    fn standing_writer_admission_requires_an_issuer_attestation_for_the_exact_change() {
+        let (owner, _, _, _) = authority([91; 32], [92; 32]);
+        let (participant, seed, device, certificates) = authority([93; 32], [94; 32]);
+        let issuer_seed = [95; 32];
+        let issuer_public_key = public_key_from_seed(&issuer_seed).unwrap();
+        let issuer_key_id = public_key_id(&issuer_public_key).unwrap();
+        let grant_payload: WorkspaceGrantPayload = serde_json::from_value(serde_json::json!({
+            "kind": "workspace-grant", "version": 1, "grantId": "service-approval",
+            "workspaceId": "workspace", "personId": participant.person_id,
+            "role": "automation", "accessEpoch": 1,
+            "automation": {
+                "version": 2, "boardId": "board", "fieldIds": ["company"],
+                "columns": { "lead": "lead", "interview": "interview", "rejected": "rejected" },
+                "service": { "version": 1, "definitionId": "job-search", "issuerKeyId": issuer_key_id },
+            },
+        })).unwrap();
+        let grant = signed_grant(&[91; 32], &owner.person_id, &grant_payload);
+        let context = snapshot(owner);
+        let mut first = change_authorization(
+            &participant,
+            &seed,
+            &device,
+            certificates.clone(),
+            vec!["first"],
+        );
+        first.grant = Some(grant.clone());
+        let needed = vec!["first".to_string()];
+        assert!(admit_workspace_change_authorization(&first, &context, &needed, 400_000).is_err());
+
+        let mut payload = AutomationServiceCredentialPayload {
+            kind: "automation-service-credential".into(),
+            version: 1,
+            grant_id: grant_payload.grant_id,
+            approval_signature: grant.signature,
+            device_id: device.clone(),
+            scope_id: "opaque-scope".into(),
+            authority_revision: 1,
+            issued_at: 1_000,
+            expires_at: 5_000,
+            operation: None,
+        };
+        let attest = |payload: &AutomationServiceCredentialPayload| {
+            let credential = sign_json_envelope(
+                &issuer_seed,
+                serde_json::to_value(payload).unwrap(),
+                &issuer_key_id,
+                AUTOMATION_SERVICE_CREDENTIAL_DOMAIN,
+            )
+            .unwrap();
+            AutomationOperationEvidence {
+                issuer_public_key: issuer_public_key.clone(),
+                credential: serde_json::from_value(serde_json::to_value(credential).unwrap())
+                    .unwrap(),
+            }
+        };
+        first.automation_operation = Some(attest(&payload));
+        assert!(admit_workspace_change_authorization(&first, &context, &needed, 400_000).is_err());
+        payload.operation = Some(AutomationOperationBinding {
+            kind: AutomationOperationKind::WorkspaceChanges,
+            signature: first.signed.signature.clone(),
+        });
+        first.automation_operation = Some(attest(&payload));
+        assert_eq!(
+            admit_workspace_change_authorization(&first, &context, &needed, 400_000).unwrap()[0]
+                .role,
+            WorkspaceRole::Automation
+        );
+
+        let mut second =
+            change_authorization(&participant, &seed, &device, certificates, vec!["second"]);
+        second.grant = first.grant.clone();
+        second.automation_operation = first.automation_operation;
+        assert!(
+            admit_workspace_change_authorization(&second, &context, &["second".into()], 400_000)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn automation_candidate_uses_scope_expiry_and_existing_epoch_identity_checks() {
         let (owner, _, _, _) = authority([93; 32], [94; 32]);
         let (automation, _, device_id, _) = authority([95; 32], [96; 32]);
@@ -2153,7 +2654,8 @@ mod tests {
                     rejected: "rejected".into(),
                 },
                 field_ids: vec![],
-                expires_at: 101,
+                expires_at: Some(101),
+                service: None,
             }),
         };
         let grant = signed_grant(&[93; 32], &owner.person_id, &payload);
@@ -2207,6 +2709,30 @@ mod tests {
 
 #[cfg(test)]
 mod applied_grant_tests {
+    #[test]
+    fn standing_automation_approval_has_an_explicit_pinned_issuer() {
+        let value = serde_json::json!({
+            "version": 2,
+            "boardId": "board",
+            "columns": { "lead": "lead", "interview": "interview", "rejected": "rejected" },
+            "fieldIds": ["source"],
+            "service": { "version": 1, "definitionId": "job-intake", "issuerKeyId": "A".repeat(43) },
+        });
+        let scope: super::AutomationGrantScope = serde_json::from_value(value.clone()).unwrap();
+        assert!(scope.validate().is_ok());
+        assert_eq!(serde_json::to_value(scope).unwrap(), value);
+
+        let mut ambiguous = value.clone();
+        ambiguous["expiresAt"] = serde_json::json!(1900000000000_u64);
+        let scope: super::AutomationGrantScope = serde_json::from_value(ambiguous).unwrap();
+        assert!(scope.validate().is_err());
+
+        let mut unpinned = value;
+        unpinned["service"]["issuerKeyId"] = serde_json::json!("");
+        let scope: super::AutomationGrantScope = serde_json::from_value(unpinned).unwrap();
+        assert!(scope.validate().is_err());
+    }
+
     #[test]
     fn optional_applied_column_is_a_distinct_signed_binding() {
         let value = serde_json::json!({ "version": 1, "boardId": "board",

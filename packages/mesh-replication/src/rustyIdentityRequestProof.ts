@@ -15,7 +15,7 @@ export type RustyIdentityRequestProofPayload = {
   resourceKind: "scope"
   resourceId: string
   scopeId: string
-  action: "read" | "write"
+  action: "read" | "write" | "issue"
   grantId: string | null
   policyEpoch: number
   tokenHash: string
@@ -61,6 +61,46 @@ const encoder = new TextEncoder()
 export async function createRustyIdentityRequestProof(
   options: CreateRustyIdentityRequestProofOptions,
 ): Promise<RustyIdentityRequestProof> {
+  const proof = await signRustyIdentityRequest(options)
+  return { ...proof, headers: { authorization: `Bearer ${options.token}`, ...proof.headers } }
+}
+
+export type RustyAutomationCredentialRequestOptions =
+  Omit<CreateRustyIdentityRequestProofOptions, "token" | "method" | "url" | "bodyBytes" | "action" | "grantId"> & {
+    grantId: string
+  }
+
+export type RustyAutomationOperationBinding = {
+  kind: "workspace-changes" | "chat-message"
+  signature: string
+}
+
+export async function createRustyAutomationCredentialRequest(options: RustyAutomationCredentialRequestOptions,
+  operation?: RustyAutomationOperationBinding) {
+  const origin = rustyOrigin(options.origin)
+  if (!scopePattern.test(options.scopeId) || !options.grantId || options.policyEpoch < 1) {
+    throw new Error("Invalid Rusty automation credential binding")
+  }
+  if (operation && (!["workspace-changes", "chat-message"].includes(operation.kind) ||
+      !/^[A-Za-z0-9_-]{86}$/u.test(operation.signature))) {
+    throw new Error("Invalid Rusty automation operation binding")
+  }
+  const body = operation ? JSON.stringify({ operation }) : undefined
+  const proof = await signRustyIdentityRequest({
+    ...options,
+    origin,
+    method: "POST",
+    url: `${origin}/v2/scopes/${options.scopeId}/credentials`,
+    token: "",
+    bodyBytes: body ? encoder.encode(body) : new Uint8Array(),
+    action: "issue",
+  })
+  return { ...proof, ...(body === undefined ? {} : { body }) }
+}
+
+async function signRustyIdentityRequest(
+  options: Omit<CreateRustyIdentityRequestProofOptions, "action"> & { action: RustyIdentityRequestProofPayload["action"] },
+) {
   const origin = rustyOrigin(options.origin)
   const serviceId = await publicKeyId(options.servicePublicKey)
   const identity = structuredClone(options.identity)
@@ -68,7 +108,7 @@ export async function createRustyIdentityRequestProof(
   if (view.personId !== identity.personId || view.identityPublicKey !== identity.publicKey) {
     throw new Error("Rusty request authority view belongs to another Identity")
   }
-  if (typeof options.token !== "string" || !options.token || options.token.length > 16_384) {
+  if (typeof options.token !== "string" || (options.action === "issue" ? options.token !== "" : !options.token) || options.token.length > 16_384) {
     throw new Error("Invalid Rusty bearer token")
   }
   if (!scopePattern.test(options.scopeId) ||
@@ -117,7 +157,7 @@ export async function createRustyIdentityRequestProof(
     url: requestUrl.href,
     authorization,
     headerValue,
-    headers: { authorization: `Bearer ${options.token}`, "X-Rusty-Identity-Proof": headerValue },
+    headers: { "X-Rusty-Identity-Proof": headerValue },
   }
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { createRecoverableIdentity, createIdentityAuthorityView, createIdentityEnrollmentDevice,
   emptyIdentityProfileState, publicKeyId, sha256Base64Url, signEnvelope, type DeviceCertificate } from "@meta-uber/mesh-identity"
-import { createRustyIdentityRequestProof, type RustyIdentityRequestProofPayload } from "./rustyIdentityRequestProof"
+import { createRustyAutomationCredentialRequest, createRustyIdentityRequestProof, type RustyIdentityRequestProofPayload } from "./rustyIdentityRequestProof"
 
 describe("Rusty Identity request proof", () => {
   it("Given an active app-only device, when it signs a scope request, then bind proof to exact request bytes and active view", async () => {
@@ -49,6 +49,25 @@ describe("Rusty Identity request proof", () => {
     const decoded = atob(standardBase64 + "=".repeat((4 - standardBase64.length % 4) % 4))
     expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(decoded, c => c.charCodeAt(0)))))
       .toEqual(signed.authorization)
+  })
+
+  it("Given a service device, when requesting an automation credential, then sign the exact issue route without a bearer", async () => {
+    const worker = (await createRecoverableIdentity("better", "Worker")).profile
+    const view = await createIdentityAuthorityView(worker.identity,
+      { certificates: [worker.certificate], revocations: [] }, emptyIdentityProfileState(worker.identity.personId))
+    const request = await createRustyAutomationCredentialRequest({
+      origin: "https://rusty.example", servicePublicKey: worker.identity.publicKey,
+      identity: worker.identity, view, deviceId: worker.device.deviceId, devicePublicKey: worker.device.publicKey,
+      scopeId: "scope_123", grantId: "grant-123", policyEpoch: 7,
+      signAuthorization: payload => signEnvelope(worker.privateKeys.devicePrivateKey!, payload, worker.device.deviceId),
+    })
+    const tokenHash = await sha256Base64Url(new Uint8Array())
+    expect(request.url).toBe("https://rusty.example/v2/scopes/scope_123/credentials")
+    expect(request.authorization.payload).toMatchObject({
+      method: "POST", path: "/v2/scopes/scope_123/credentials", action: "issue",
+      grantId: "grant-123", policyEpoch: 7, tokenHash, bodyHash: tokenHash,
+    })
+    expect(request.headers).toEqual({ "X-Rusty-Identity-Proof": request.headerValue })
   })
 
   it("Given a revoked app device, when it requests a new Rusty proof, then deny before signing", async () => {

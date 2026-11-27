@@ -85,6 +85,7 @@ fn main() -> Result<(), String> {
             public_key: public_key.clone(),
             certificates: vec![certificate.clone()],
             grant: None,
+            automation_operation: None,
         })
     };
     let mut raw = AutoCommit::new().with_actor(ActorId::from(vec![153; 16]));

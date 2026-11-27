@@ -1144,10 +1144,16 @@ impl WasmStateCore {
     }
 
     #[wasm_bindgen(js_name = decideWorkspaceAccess)]
-    pub fn decide_workspace_access(raw: JsValue, now_ms: f64) -> Result<JsValue, JsValue> {
+    pub fn decide_workspace_access(
+        raw: JsValue,
+        now_ms: f64,
+        service_access: Option<JsValue>,
+    ) -> Result<JsValue, JsValue> {
         let input: WorkspaceAccessDecisionInput = from_value(raw)?;
-        let role = meta_mesh_core::decide_workspace_access(
+        let service_access = service_access.map(from_value).transpose()?;
+        let role = meta_mesh_core::decide_workspace_access_with_service(
             &input,
+            service_access.as_ref(),
             i128::from(integer(now_ms, "Invalid access decision timestamp")?),
         )
         .map_err(js_error)?;
@@ -1275,6 +1281,46 @@ impl WasmStateCore {
         )
         .map_err(js_error)?;
         to_value(&role)
+    }
+
+    #[wasm_bindgen(js_name = verifyAutomationServiceApproval)]
+    pub fn verify_automation_service_approval(
+        grant: JsValue,
+        workspace_id: &str,
+        member_person_id: &str,
+        authority: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        let grant: WorkspaceGrant = from_value(grant)?;
+        let authority: WorkspaceAuthority = from_value(authority)?;
+        let binding = meta_mesh_core::verify_automation_service_approval(
+            &grant,
+            workspace_id,
+            member_person_id,
+            &meta_mesh_core::PublicIdentity { person_id: authority.person_id,
+                public_key: authority.public_key, display_name: String::new() },
+            &authority.certificates,
+        ).map_err(js_error)?;
+        to_value(binding)
+    }
+
+    #[wasm_bindgen(js_name = verifyAutomationOperationEvidence)]
+    pub fn verify_automation_operation_evidence(
+        grant: JsValue,
+        evidence: JsValue,
+        operation: JsValue,
+        device_id: &str,
+        authority: JsValue,
+    ) -> Result<(), JsValue> {
+        let grant: WorkspaceGrant = from_value(grant)?;
+        let evidence: meta_mesh_core::AutomationOperationEvidence = from_value(evidence)?;
+        let operation: meta_mesh_core::AutomationOperationBinding = from_value(operation)?;
+        let authority: WorkspaceAuthority = from_value(authority)?;
+        meta_mesh_core::verify_automation_operation_evidence(
+            &grant, &evidence, &operation, device_id,
+            &meta_mesh_core::PublicIdentity { person_id: authority.person_id,
+                public_key: authority.public_key, display_name: String::new() },
+            &authority.certificates,
+        ).map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = admitWorkspaceChangeAuthorization)]

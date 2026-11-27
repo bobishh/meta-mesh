@@ -66,7 +66,7 @@ export type RegisterRustyResourcePrincipalGrantOptions = {
   devicePublicKey: string
   subjectIdentity: PublicIdentity
   workspaceGrant: RustyWorkspaceMembershipGrant
-  readToken: string
+  readToken?: string
   writeToken?: string
   fetcher?: RustyFetch
   ensureCurrent?: () => void | Promise<void>
@@ -92,22 +92,27 @@ export async function registerRustyResourcePrincipalGrant(
   if (![storageScopeId, workspaceId].every((value) => idPattern.test(value))) {
     throw new Error("Invalid Rusty resource principal binding")
   }
-  const grant = options.workspaceGrant
+  const membershipGrant = structuredClone(options.workspaceGrant)
+  const grant = membershipGrant
   if (!grant || typeof grant !== "object" || !grant.payload || typeof grant.payload !== "object" ||
       !["owner", "editor", "visitor", "automation"].includes(grant.payload.role)) {
     throw new Error("Invalid workspace membership grant for Rusty resource access")
   }
-  const readToken = validateToken(options.readToken, "read")
+  const serviceApproval = grant.payload.role === "automation"
+  const serviceId = await publicKeyId(options.servicePublicKey)
   const readOnly = grant.payload.role === "visitor"
+  if (serviceApproval && (options.readToken !== undefined || options.writeToken !== undefined)) {
+    throw new Error("Service principal approval requires credential access")
+  }
+  const readToken = serviceApproval ? "" : validateToken(options.readToken, "read")
   const writeToken = options.writeToken === undefined ? undefined : validateToken(options.writeToken, "write")
   if (readOnly && writeToken !== undefined) {
     throw new Error("Read-only Rusty resource principal must not include a write token")
   }
-  if (!readOnly && writeToken === undefined) {
+  if (!readOnly && !serviceApproval && writeToken === undefined) {
     throw new Error("Writable Rusty resource principal requires a write token")
   }
 
-  const serviceId = await publicKeyId(options.servicePublicKey)
   const identity = structuredClone(options.identity)
   const subjectIdentity = structuredClone(options.subjectIdentity)
   if (await publicKeyId(identity.publicKey) !== identity.personId ||
@@ -147,15 +152,24 @@ export async function registerRustyResourcePrincipalGrant(
     throw new Error("Rusty resource principal scope authority changed")
   }
 
-  const membershipGrant = structuredClone(grant)
-  const member = membershipGrant.payload
+  const member = grant.payload
   if (!idPattern.test(member.grantId) || member.workspaceId !== workspaceId ||
       member.personId !== subjectIdentity.personId || member.personId === identity.personId ||
       !Number.isSafeInteger(member.accessEpoch ?? 1) || (member.accessEpoch ?? 1) < 1) {
     throw new Error("Workspace membership grant does not match the Rusty principal subject")
   }
-  const role = verifyGrantInAcceptedControllerHistory(state, membershipGrant, authority.snapshot, workspaceId, subjectIdentity.personId, view)
-  if (role === "automation") throw new Error("Automation grants cannot access Rusty resource storage")
+  if (serviceApproval) {
+    const approval = member.automation as { service?: { version?: unknown; issuerKeyId?: unknown } } | undefined
+    const issuerKey = grant.signerKeyId === identity.personId
+      ? identity.publicKey : await authorizeIdentityDataDevice(view, grant.signerKeyId)
+    if (approval?.service?.version !== 1 || approval.service.issuerKeyId !== serviceId ||
+        !await verifyEnvelope(grant, issuerKey, "MATCH/1")) {
+      throw new Error("Invalid automation service approval for this Rusty issuer")
+    }
+  } else {
+    verifyGrantInAcceptedControllerHistory(state, membershipGrant, authority.snapshot, workspaceId, subjectIdentity.personId, view)
+  }
+  const role = member.role
   const actions: Array<"read" | "write"> = role === "visitor" ? ["read"] : ["read", "write"]
   await options.ensureCurrent?.()
 
@@ -330,7 +344,7 @@ function scopeControllers(snapshot: unknown): Array<{ personId: string; publicKe
   return candidates
 }
 
-function validateToken(value: string, label: string): string {
+function validateToken(value: string | undefined, label: string): string {
   if (typeof value !== "string" || decodeBlindBytes(value).byteLength !== 32) {
     throw new Error(`Invalid Rusty resource principal ${label} token`)
   }

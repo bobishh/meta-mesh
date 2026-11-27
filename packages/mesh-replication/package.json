@@ -16,6 +16,7 @@
     "./rusty-management-mutation": "./src/rustyManagementMutation.ts",
     "./rusty-identity-authority": "./src/rustyIdentityAuthority.ts",
     "./rusty-identity-request-proof": "./src/rustyIdentityRequestProof.ts",
+    "./rusty-automation-credentials": "./src/rustyAutomationCredentials.ts",
     "./rusty-scope-enrollment": "./src/rustyScopeEnrollment.ts",
     "./rusty-scope-authority": "./src/rustyScopeAuthorityClient.ts",
     "./rusty-principal-grant": "./src/rustyResourcePrincipalGrantClient.ts",

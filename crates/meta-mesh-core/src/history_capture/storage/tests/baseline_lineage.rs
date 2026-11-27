@@ -54,6 +54,7 @@ fn proof(
         public_key: source.snapshot.expected_current_owner.public_key.clone(),
         certificates: signer.certificates.clone(),
         grant: None,
+        automation_operation: None,
     }
 }
 

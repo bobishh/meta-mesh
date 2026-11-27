@@ -54,7 +54,8 @@ pub mod workspace_set;
 pub mod write_evidence;
 
 pub use access::{
-    WorkspaceAccessDecisionInput, WorkspaceDepartureEvidence, decide_workspace_access,
+    WorkspaceAccessDecisionInput, WorkspaceAutomationServiceAccess, WorkspaceDepartureEvidence,
+    decide_workspace_access, decide_workspace_access_with_service,
 };
 
 pub use authority::{
@@ -77,11 +78,15 @@ pub use authority_flow::{
     OwnershipAuthorityFlowInput, OwnershipAuthorityFlowPlan, plan_ownership_authority_flow,
 };
 pub use authorization::{
-    AuthorizedWorkspaceChange, AutomationGrantColumns, AutomationGrantScope,
-    IncomingWorkspaceChangeAuthorization, WorkspaceChangeAuthorization,
-    WorkspaceChangeAuthorizationPayload, WorkspaceDeviceRevocationEvidence, WorkspaceGrant,
-    WorkspaceGrantPayload, WorkspaceRole, WorkspaceWriteAuthorizationSnapshot,
-    admit_workspace_change_authorization, admit_workspace_change_authorizations,
+    AUTOMATION_SERVICE_CREDENTIAL_DOMAIN, AuthorizedWorkspaceChange, AutomationCredentialBinding, AutomationGrantColumns,
+    AutomationGrantScope, AutomationOperationBinding, AutomationOperationEvidence, AutomationOperationKind,
+    AutomationServiceBinding, AutomationServiceCredential,
+    AutomationServiceCredentialPayload, IncomingWorkspaceChangeAuthorization,
+    WorkspaceChangeAuthorization, WorkspaceChangeAuthorizationPayload,
+    WorkspaceDeviceRevocationEvidence, WorkspaceGrant, WorkspaceGrantPayload, WorkspaceRole,
+    WorkspaceWriteAuthorizationSnapshot, admit_workspace_change_authorization,
+    admit_workspace_change_authorizations, verify_automation_service_approval,
+    verify_automation_operation_evidence, verify_automation_service_credential,
     verify_device_signed_envelope, verify_workspace_grant,
 };
 pub use automerge::{

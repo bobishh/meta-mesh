@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import { BrowserIdentityStore, signEnvelope, verifyEnvelope } from "@meta-uber/mesh-identity"
-import { createAutomationWorkspaceGrant, parseAutomationGrantScope } from "./automationGrant"
+import { createAutomationWorkspaceGrant, createStandingAutomationWorkspaceGrant, parseAutomationGrantScope, parseStandingAutomationGrantScope } from "./automationGrant"
 import { verifyWorkspaceGrant } from "./index"
 
 const scope = () => ({ version: 2 as const, boardId: "board", columns: {
@@ -41,6 +41,33 @@ it("Given bounded protocol scopes, when parsing repeatedly, then preserve exact 
     { ...input, fieldIds: Array.from({ length: 129 }, (_, i) => `field-${i}`) },
     { ...input, columns: { ...input.columns, rejected: input.columns.lead } },
   ]) expect(() => parseAutomationGrantScope(invalid)).toThrow()
+})
+
+it("Given explicit standing service permission, when parsing it, then retain its exact service binding", () => {
+  const { expiresAt, ...boardScope } = scope()
+  const service = { version: 1, definitionId: "job-intake", issuerKeyId: "A".repeat(43) }
+  const standing = { ...boardScope, service }
+
+  expect(parseStandingAutomationGrantScope(standing)).toEqual(standing)
+  expect(() => parseStandingAutomationGrantScope({ ...standing, expiresAt })).toThrow()
+  expect(() => parseStandingAutomationGrantScope(boardScope)).toThrow()
+  expect(() => parseStandingAutomationGrantScope({ ...standing, service: { ...service, definitionId: "" } })).toThrow()
+  expect(() => parseStandingAutomationGrantScope({ ...standing, service: { ...service, issuerKeyId: "" } })).toThrow()
+  expect(() => parseAutomationGrantScope(standing, expiresAt - 1)).toThrow()
+  expect(() => parseAutomationGrantScope({ ...boardScope, expiresAt }, expiresAt)).toThrow()
+})
+
+it("Given approval of a service, when the owner signs it, then retain one signed grant with the exact executor and issuer", async () => {
+  const owner = await new BrowserIdentityStore({ storageKey: crypto.randomUUID(), signatureDomain: "MATCH/1" }).bootstrap("Owner")
+  const { expiresAt: _legacyExpiry, ...boardScope } = scope()
+  const intent = { workspaceId: "workspace", personId: "existing-participant", accessEpoch: 4, grantId: crypto.randomUUID(),
+    scope: { ...boardScope, service: { version: 1 as const, definitionId: "job-intake", issuerKeyId: "A".repeat(43) } } }
+  const first = await createStandingAutomationWorkspaceGrant(owner, intent)
+  expect(first).toEqual(await createStandingAutomationWorkspaceGrant(owner, intent))
+  expect(await verifyEnvelope(first, owner.device.publicKey)).toBe(true)
+  expect(first.payload).toMatchObject({ grantId: intent.grantId, role: "automation",
+    personId: intent.personId, workspaceId: intent.workspaceId, accessEpoch: 4, automation: intent.scope })
+  expect(first.payload.automation).not.toHaveProperty("expiresAt")
 })
 
 it("Given a signer that broadens the requested scope, when issuing a grant, then reject the changed signed payload", async () => {

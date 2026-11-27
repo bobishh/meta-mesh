@@ -154,6 +154,7 @@ fn change_proof(
         public_key: authority.public_key.clone(),
         certificates: certificates.to_vec(),
         grant,
+        automation_operation: None,
     }
 }
 
@@ -324,7 +325,8 @@ fn automation_scope() -> AutomationGrantScope {
             rejected: "rejected".into(),
         },
         field_ids: vec!["source".into()],
-        expires_at: 1_900_000_000_000,
+        expires_at: Some(1_900_000_000_000),
+        service: None,
     }
 }
 

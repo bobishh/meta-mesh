@@ -183,6 +183,7 @@ fn signed_record(
         public_key: authority.public_key.clone(),
         certificates: certificates.to_vec(),
         grant,
+        automation_operation: None,
     }
 }
 

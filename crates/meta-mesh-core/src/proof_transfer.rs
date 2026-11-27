@@ -198,7 +198,11 @@ fn stored_records(bundle: &Value) -> Result<Vec<Value>, String> {
 
 fn grant_variant_key(record: &Value) -> Result<String, String> {
     let grant = record.get("grant").cloned().unwrap_or(Value::Null);
-    Ok(format!("{}:{}", signature(record)?, digest(&grant)?))
+    let key = format!("{}:{}", signature(record)?, digest(&grant)?);
+    match record.get("automationOperation").filter(|value| !value.is_null()) {
+        Some(operation) => Ok(format!("{key}:{}", digest(operation)?)),
+        None => Ok(key),
+    }
 }
 
 fn record_identity_key(record: &Value, mode: Option<u8>) -> Result<String, String> {
@@ -213,7 +217,7 @@ fn has_grant_variants(records: &[Value]) -> Result<bool, String> {
     let mut grants = BTreeMap::<String, String>::new();
     for record in records {
         let sig = signature(record)?.to_owned();
-        let grant = canonicalize_json(&record.get("grant").cloned().unwrap_or(Value::Null))?;
+        let grant = grant_variant_key(record)?;
         if grants
             .insert(sig, grant.clone())
             .is_some_and(|previous| previous != grant)
@@ -244,6 +248,7 @@ fn normalize_stored_records(records: Vec<Value>) -> Result<Vec<Value>, String> {
             "ownerCertificates",
             "ownerPublicKey",
             "grant",
+            "automationOperation",
         ] {
             base_object.remove(field);
         }
@@ -281,6 +286,7 @@ fn normalize_stored_records(records: Vec<Value>) -> Result<Vec<Value>, String> {
             object.remove("ownerCertificates");
             object.remove("ownerPublicKey");
             object.remove("grant");
+            object.remove("automationOperation");
         }
         if previous_identity != incoming_identity {
             return Err("Conflicting stored authorization identity".into());
@@ -1044,6 +1050,28 @@ mod tests {
         assert!(receiver.accept(malformed).unwrap_err().contains("progress"));
         receiver.accept(page).unwrap();
         assert!(receiver.request().unwrap().is_none());
+    }
+
+    #[test]
+    fn automation_operation_evidence_survives_proof_paging() {
+        let (document, empty, mut proof, _, _) = signed_sidecar_fixture();
+        let mut unattested = proof["records"][0].clone();
+        unattested["grant"] = json!({"approval": "same"});
+        let mut attested = unattested.clone();
+        attested["automationOperation"] = json!({"credential": "operation attestation"});
+        proof["records"] = json!([unattested, attested.clone()]);
+        let manifest: AuthorizationManifest =
+            serde_json::from_value(authorization_export(&document, &proof).unwrap()).unwrap();
+        assert_eq!(manifest.record_identity_mode, Some(GRANT_VARIANT_IDENTITY_MODE));
+        let source = PreparedAuthorizationSource::new(&document, &proof, &manifest).unwrap();
+        let mut receiver = AuthorizationPageReceiver::new(manifest, &document, &empty).unwrap();
+        while let Some(request) = receiver.request().unwrap() {
+            receiver.accept(source.page(request).unwrap()).unwrap();
+        }
+        let transferred = receiver.bundle().unwrap();
+        let records = authorization_record_pages(&transferred).unwrap();
+        assert!(records.iter().flatten().any(|record| record == &attested));
+        assert_eq!(records.iter().flatten().count(), 2);
     }
 
     #[test]

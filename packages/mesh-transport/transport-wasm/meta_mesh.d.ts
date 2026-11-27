@@ -389,7 +389,7 @@ export class WasmStateCore {
     static createScopeGenesisPayload(raw: any): any;
     static credentialBelongsToProfile(credential: any, person_id: string, public_key: string): boolean;
     static decideOwnerCredential(existing_owner_person_id: string | null | undefined, local_person_id: string): string;
-    static decideWorkspaceAccess(raw: any, now_ms: number): any;
+    static decideWorkspaceAccess(raw: any, now_ms: number, service_access?: any | null): any;
     static decodeMeshHandshake(frame: Uint8Array, expected_type: string, secret: string, workspace_id: string): any;
     static decodeWorkspaceSet(bytes: Uint8Array, allowed_ids: any): any;
     static durableAckMatches(ack: any, batch: any, target_device_id: string): boolean;
@@ -481,6 +481,8 @@ export class WasmStateCore {
     static validateMeshHandshake(raw: any, expected_workspace_id?: string | null): any;
     static validateOwnerWorkspaceOffer(raw: any, remote_person_id: string, local_person_id: string): string;
     static validateScopeAuthority(raw: any, now_ms: number): any;
+    static verifyAutomationOperationEvidence(grant: any, evidence: any, operation: any, device_id: string, authority: any): void;
+    static verifyAutomationServiceApproval(grant: any, workspace_id: string, member_person_id: string, authority: any): any;
     static verifyDeviceRoute(envelope: any, public_key: string, now_ms: number, allow_expired: boolean): any;
     static verifyDurableAck(envelope: any, public_key: string): any;
     static verifyOwnerAttestedHistoryBaseline(signed_json: Uint8Array, document: Uint8Array, scope_id: string, key_epoch: number, key: Uint8Array, pin: any, trusted: any, objects: Map<any, any>, guard: Function): WasmVerifiedReceivedHistoryBaseline;
@@ -927,7 +929,7 @@ export interface InitOutput {
     readonly wasmstatecore_createScopeGenesisPayload: (a: any) => [number, number, number];
     readonly wasmstatecore_credentialBelongsToProfile: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly wasmstatecore_decideOwnerCredential: (a: number, b: number, c: number, d: number) => [number, number, number, number];
-    readonly wasmstatecore_decideWorkspaceAccess: (a: any, b: number) => [number, number, number];
+    readonly wasmstatecore_decideWorkspaceAccess: (a: any, b: number, c: number) => [number, number, number];
     readonly wasmstatecore_decodeMeshHandshake: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly wasmstatecore_decodeWorkspaceSet: (a: number, b: number, c: any) => [number, number, number];
     readonly wasmstatecore_durableAckMatches: (a: any, b: any, c: number, d: number) => [number, number, number];
@@ -1006,6 +1008,8 @@ export interface InitOutput {
     readonly wasmstatecore_validateMeshHandshake: (a: any, b: number, c: number) => [number, number, number];
     readonly wasmstatecore_validateOwnerWorkspaceOffer: (a: any, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly wasmstatecore_validateScopeAuthority: (a: any, b: number) => [number, number, number];
+    readonly wasmstatecore_verifyAutomationOperationEvidence: (a: any, b: any, c: any, d: number, e: number, f: any) => [number, number];
+    readonly wasmstatecore_verifyAutomationServiceApproval: (a: any, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
     readonly wasmstatecore_verifyDeviceRoute: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly wasmstatecore_verifyDurableAck: (a: any, b: number, c: number) => [number, number, number];
     readonly wasmstatecore_verifyOwnerAttestedHistoryBaseline: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: any, k: any, l: any, m: any) => [number, number, number];

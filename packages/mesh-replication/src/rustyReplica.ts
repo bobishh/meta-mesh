@@ -150,7 +150,7 @@ export async function fetchRusty(url: string, init: RequestInit, fetcher: RustyF
 }
 
 /** Read a JSON body with a caller-tightened bound; over-budget reads cancel the source stream. */
-export async function readRustyJson(response: Response, maximumBytes = 32 * 1024 * 1024): Promise<unknown> {
+export async function readRustyJsonBody(response: Response, maximumBytes = 32 * 1024 * 1024): Promise<unknown> {
   if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 0) throw new Error("Invalid Rusty response limit")
   const declared = response.headers.get("Content-Length")
   if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maximumBytes)) {
@@ -181,6 +181,11 @@ export async function readRustyJson(response: Response, maximumBytes = 32 * 1024
   let value: unknown
   try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) }
   catch { throw new RustyResponseError("Invalid Rusty JSON response", { status: response.status }) }
+  return value
+}
+
+export async function readRustyJson(response: Response, maximumBytes?: number): Promise<unknown> {
+  const value = await readRustyJsonBody(response, maximumBytes)
   if (!response.ok) {
     const detail = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
     throw new RustyResponseError(typeof detail.message === "string" ? detail.message : `Rusty returned HTTP ${response.status}`,

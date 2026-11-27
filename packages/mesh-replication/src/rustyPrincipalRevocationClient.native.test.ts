@@ -19,6 +19,7 @@ import { publishRustyIdentityAuthorityView } from "./rustyIdentityAuthority"
 import { createRustyScopeEnrollmentClient, type RustyScopeEnrollmentJournal } from "./rustyScopeEnrollment"
 import { publishRustyScopeAuthoritySnapshot, type ScopeAuthorityValidation } from "./rustyScopeAuthorityClient"
 import { createRustyIdentityRequestProof } from "./rustyIdentityRequestProof"
+import { createRustyAutomationCredentials } from "./rustyAutomationCredentials"
 import { meshRustRuntime } from "./runtime"
 import { registerRustyResourcePrincipalGrant, type RustyResourcePrincipalGrant,
   type RustyWorkspaceMembershipGrant, type RegisterRustyResourcePrincipalGrantOptions } from "./rustyResourcePrincipalGrantClient"
@@ -169,6 +170,113 @@ it.skipIf(!rustyBinary).each(["original", "current"])("Given a current Identity 
     throw new Error(`${String(cause)}; registration: ${registrationResponse?.body ?? "none"}; revocation: ${revocationResponse?.body ?? "none"}`, { cause })
   } finally {
     if (child) await stopRusty(child)
+    await rm(stateDirectory, { recursive: true, force: true })
+  }
+})
+
+it.skipIf(!rustyBinary)("Given an approved service, When its SDK acquires a Rusty credential, Then Rusty accepts its signed data request until withdrawal", async () => {
+  const owner = (await createRecoverableIdentity("better", "Automation scope owner")).profile
+  const worker = (await createRecoverableIdentity("better", "Automation worker")).profile
+  const stateDirectory = await mkdtemp(resolve(tmpdir(), "mesh-automation-credential-"))
+  const port = await unusedLoopbackPort()
+  const origin = `http://127.0.0.1:${port}`
+  const scopeId = `scope-${crypto.randomUUID()}`
+  const workspaceId = `workspace-${crypto.randomUUID()}`
+  let child = await startRusty(owner, stateDirectory, port, "additive")
+  try {
+    const { servicePublicKey } = await discoverRustyService(origin)
+    const issuerKeyId = await publicKeyId(servicePublicKey)
+    const signOwner = <T extends { kind: string }>(payload: T) =>
+      signEnvelope(owner.privateKeys.devicePrivateKey, payload, owner.device.deviceId)
+    const signWorker = <T extends { kind: string }>(payload: T) =>
+      signEnvelope(worker.privateKeys.devicePrivateKey, payload, worker.device.deviceId)
+    const view = (profile: typeof owner) => createIdentityAuthorityView(profile.identity,
+      { certificates: [profile.certificate], revocations: [] }, emptyIdentityProfileState(profile.identity.personId))
+    const ownerView = await view(owner)
+    const workerView = await view(worker)
+    const ownerAccess = { origin, servicePublicKey, identity: owner.identity,
+      deviceId: owner.device.deviceId, devicePublicKey: owner.device.publicKey, signAuthorization: signOwner }
+    const workerAccess = { origin, servicePublicKey, identity: worker.identity,
+      deviceId: worker.device.deviceId, devicePublicKey: worker.device.publicKey, signAuthorization: signWorker }
+    await publishRustyIdentityAuthorityView({ ...ownerAccess, view: ownerView })
+    await publishRustyIdentityAuthorityView({ ...workerAccess, view: workerView })
+    const readToken = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
+    const writeToken = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
+    await createRustyScopeEnrollmentClient({ ...ownerAccess, scopePurpose: "workspace",
+      access: { origin, scopeId, servicePublicKey, readToken, writeToken }, certificates: [owner.certificate],
+      ensureCurrent: () => {}, ensureManagementCurrent: () => {}, getManagementCapability: async () => undefined,
+      journal: createMemoryEnrollmentJournal(),
+    }).enroll({ minimumWriterVersion: 2, allowLegacyUnmanagedScope: true })
+    const scopeAuthority = { genesis: await signOwner({
+      kind: "scope-genesis", version: 1, scopeId: workspaceId, controlEpoch: 1, creator: {
+        personId: owner.identity.personId, publicKey: owner.identity.publicKey, certificates: [owner.certificate],
+      },
+    }) }
+    const validateSnapshot = (snapshot: unknown): ScopeAuthorityValidation => {
+      const result = meshRustRuntime().state.validateScopeAuthority(snapshot, Date.now()) as {
+        scopeId: string; controller: { personId: string; publicKey: string }; controlEpoch: number
+      }
+      return { workspaceId: result.scopeId, controllerPersonId: result.controller.personId,
+        controllerPublicKey: result.controller.publicKey, controlEpoch: result.controlEpoch, snapshot }
+    }
+    await publishRustyScopeAuthoritySnapshot({ ...ownerAccess, authorityView: ownerView, scopeId, workspaceId,
+      scopeAuthority, validateSnapshot, mergeSnapshots: (_stored, incoming) => incoming })
+    const inventory = `${origin}/v2/scopes/${scopeId}/objects`
+    const bearerOnly = () => fetch(inventory, { headers: { authorization: `Bearer ${readToken}` } })
+    expect((await bearerOnly()).status).toBe(200)
+    const grantId = "standing-grant"
+    const workspaceGrant = await signOwner({ kind: "workspace-grant" as const, version: 1 as const,
+      grantId, workspaceId, personId: worker.identity.personId, role: "automation" as const, accessEpoch: 1,
+      automation: { version: 2, boardId: "board", fieldIds: ["source"],
+        columns: { lead: "lead", interview: "interview", rejected: "rejected" },
+        service: { version: 1, definitionId: "job-search", issuerKeyId } },
+    })
+    await registerRustyResourcePrincipalGrant({ ...ownerAccess, authorityView: ownerView, storageScopeId: scopeId,
+      workspaceId, expectedScopeAuthoritySnapshot: scopeAuthority, subjectIdentity: worker.identity, workspaceGrant,
+      validateSnapshot })
+    expect((await bearerOnly()).status).toBe(428)
+    const ownerRequest = async () => createRustyIdentityRequestProof({ ...ownerAccess, view: ownerView, scopeId,
+      grantId: null, policyEpoch: 1, method: "GET", action: "read", token: readToken,
+      url: inventory, bodyBytes: new Uint8Array() })
+    const proof = await ownerRequest()
+    expect((await fetch(proof.url, { headers: proof.headers })).status).toBe(200)
+    const credentials = createRustyAutomationCredentials({ ...workerAccess, view: workerView, scopeId,
+      workspaceId, grantId, policyEpoch: 1, approvalSignature: workspaceGrant.signature })
+    const credential = await credentials.get()
+    const operation = { kind: "workspace-changes" as const, signature: "A".repeat(86) }
+    await expect(credentials.attest(operation)).resolves.toMatchObject({
+      issuerPublicKey: servicePublicKey, credential: { payload: { operation, grantId, scopeId } },
+    })
+    const read = await createRustyIdentityRequestProof({ ...workerAccess, view: workerView, scopeId, grantId,
+      policyEpoch: 1, method: "GET", action: "read", token: credential.token,
+      url: `${origin}/v2/scopes/${scopeId}/objects`, bodyBytes: new Uint8Array() })
+    expect((await fetch(read.url, { headers: read.headers })).status).toBe(200)
+    let lostReceipt: unknown
+    const revoke = () => revokeRustyResourcePrincipal({ ...ownerAccess, authorityView: ownerView, storageScopeId: scopeId,
+      workspaceId, grantId, policyEpoch: 1, subjectPersonId: worker.identity.personId, validateSnapshot,
+      fetcher: async (url, init) => {
+        const response = await fetch(url, init)
+        if (init?.method === "PUT" && String(url).endsWith("/revocation") && response.ok && !lostReceipt) {
+          lostReceipt = (await response.json() as { receipt: unknown }).receipt
+          throw new Error("Committed automation revocation reply lost")
+        }
+        return response
+      },
+    })
+    await expect(revoke()).rejects.toThrow("Committed automation revocation reply lost")
+    expect((await fetch(read.url, { headers: read.headers })).status).toBe(403)
+    await expect(credentials.confirm()).rejects.toMatchObject({ state: "revoked" })
+    await expect(credentials.attest({ ...operation, signature: "B".repeat(86) })).rejects.toMatchObject({ state: "revoked" })
+    await stopRusty(child)
+    child = await startRusty(owner, stateDirectory, port, "additive")
+    expect(await revoke()).toEqual(lostReceipt)
+    expect((await bearerOnly()).status).toBe(428)
+    const afterRestart = await ownerRequest()
+    expect((await fetch(afterRestart.url, { headers: afterRestart.headers })).status).toBe(200)
+    expect((await fetch(read.url, { headers: read.headers })).status).toBe(403)
+    await expect(credentials.confirm()).rejects.toMatchObject({ state: "revoked" })
+  } finally {
+    await stopRusty(child)
     await rm(stateDirectory, { recursive: true, force: true })
   }
 })
@@ -520,13 +628,13 @@ async function createEditorReadProof(
 }
 
 async function startRusty(profile: Awaited<ReturnType<typeof createRecoverableIdentity>>["profile"],
-  stateDirectory: string, port: number): Promise<ChildProcess> {
+  stateDirectory: string, port: number, enforcement: "strict" | "additive" = "strict"): Promise<ChildProcess> {
   const origin = `http://127.0.0.1:${port}`
   const child = spawn(resolve(rustyBinary!), [stateDirectory, `127.0.0.1:${port}`], {
     env: {
       ...process.env,
       RUSTY_PUBLIC_ORIGIN: origin,
-      RUSTY_IDENTITY_AUTHORITY_ENFORCEMENT: "strict",
+      RUSTY_IDENTITY_AUTHORITY_ENFORCEMENT: enforcement,
       RUSTY_LOG: "off",
     },
     stdio: ["ignore", "pipe", "pipe"],

@@ -2730,10 +2730,11 @@ export class WasmStateCore {
     /**
      * @param {any} raw
      * @param {number} now_ms
+     * @param {any | null} [service_access]
      * @returns {any}
      */
-    static decideWorkspaceAccess(raw, now_ms) {
-        const ret = wasm.wasmstatecore_decideWorkspaceAccess(raw, now_ms);
+    static decideWorkspaceAccess(raw, now_ms, service_access) {
+        const ret = wasm.wasmstatecore_decideWorkspaceAccess(raw, now_ms, isLikeNone(service_access) ? 0 : addToExternrefTable0(service_access));
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -3772,6 +3773,39 @@ export class WasmStateCore {
      */
     static validateScopeAuthority(raw, now_ms) {
         const ret = wasm.wasmstatecore_validateScopeAuthority(raw, now_ms);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @param {any} grant
+     * @param {any} evidence
+     * @param {any} operation
+     * @param {string} device_id
+     * @param {any} authority
+     */
+    static verifyAutomationOperationEvidence(grant, evidence, operation, device_id, authority) {
+        const ptr0 = passStringToWasm0(device_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmstatecore_verifyAutomationOperationEvidence(grant, evidence, operation, ptr0, len0, authority);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * @param {any} grant
+     * @param {string} workspace_id
+     * @param {string} member_person_id
+     * @param {any} authority
+     * @returns {any}
+     */
+    static verifyAutomationServiceApproval(grant, workspace_id, member_person_id, authority) {
+        const ptr0 = passStringToWasm0(workspace_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(member_person_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmstatecore_verifyAutomationServiceApproval(grant, ptr0, len0, ptr1, len1, authority);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
