@@ -389,6 +389,35 @@ mod tests {
     }
 
     #[test]
+    fn signed_editor_route_reuses_owner_certificates_already_stored_locally() {
+        let (mut handshake, mut snapshot, _, _) = signed_editor("workspace");
+        let certificates = &mut snapshot.expected_current_owner.certificates;
+        certificates
+            .extend((5..=20).map(|seed| identity(&[1; 32], &[seed; 32]).0.certificates.remove(0)));
+        snapshot.genesis_owner.certificates = certificates.clone();
+        handshake["peer"]["ownerCertificates"] = json!(certificates);
+
+        let admitted = admit_mesh_peer(handshake, &snapshot, "remote-endpoint", 0).unwrap();
+        assert_eq!(admitted.role, WorkspaceRole::Editor);
+    }
+
+    #[test]
+    fn signed_editor_route_rejects_owner_certificates_above_the_combined_limit() {
+        let (mut handshake, mut snapshot, _, _) = signed_editor("workspace");
+        let certificates = &mut snapshot.expected_current_owner.certificates;
+        certificates
+            .extend((5..=20).map(|seed| identity(&[1; 32], &[seed; 32]).0.certificates.remove(0)));
+        snapshot.genesis_owner.certificates = certificates.clone();
+        let embedded: Vec<_> = (21..=36)
+            .map(|seed| identity(&[1; 32], &[seed; 32]).0.certificates.remove(0))
+            .collect();
+        handshake["peer"]["ownerCertificates"] = json!(embedded);
+
+        let error = admit_mesh_peer(handshake, &snapshot, "remote-endpoint", 0).unwrap_err();
+        assert_eq!(error, "Invalid owner certificate chain");
+    }
+
+    #[test]
     fn one_transport_endpoint_keeps_independent_workspace_admissions() {
         let (first, first_snapshot, _, _) = signed_editor("first");
         let (second, second_snapshot, _, _) = signed_editor("second");

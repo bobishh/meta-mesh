@@ -3,8 +3,8 @@ use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
-    DEFAULT_SIGNATURE_DOMAIN, DeviceCertificate, PublicIdentity, SignedEnvelope,
-    WorkspaceAuthority, WorkspaceGrant, WorkspaceRole, public_key_id,
+    DEFAULT_SIGNATURE_DOMAIN, DeviceCertificate, MAX_CERTIFICATE_CHAIN_LENGTH, PublicIdentity,
+    SignedEnvelope, WorkspaceAuthority, WorkspaceGrant, WorkspaceRole, public_key_id,
     verify_device_certificate_chain, verify_signed_envelope, verify_workspace_grant,
 };
 
@@ -138,17 +138,25 @@ pub fn verify_workspace_member_bundle(
     if owner_person_id.is_none() {
         owner_person_id = owner_public_key.as_deref().map(public_key_id).transpose()?;
     }
-    let mut owner_certificates = opts.owner_certificates;
-    if let Some(value) = object
+    let embedded: Vec<DeviceCertificate> = object
         .get("ownerCertificates")
         .filter(|value| !value.is_null())
+        .map(|value| value_as(Some(value), "Invalid owner certificate chain"))
+        .transpose()?
+        .unwrap_or_default();
+    if opts.owner_certificates.len() > MAX_CERTIFICATE_CHAIN_LENGTH
+        || embedded.len() > MAX_CERTIFICATE_CHAIN_LENGTH
     {
-        let embedded: Vec<DeviceCertificate> =
-            value_as(Some(value), "Invalid owner certificate chain")?;
-        owner_certificates.extend(embedded);
-    }
-    if owner_certificates.len() > 32 {
         return Err("Invalid owner certificate chain".to_string());
+    }
+    let mut owner_certificates = Vec::new();
+    for certificate in opts.owner_certificates.into_iter().chain(embedded) {
+        if !owner_certificates.contains(&certificate) {
+            if owner_certificates.len() == MAX_CERTIFICATE_CHAIN_LENGTH {
+                return Err("Invalid owner certificate chain".to_string());
+            }
+            owner_certificates.push(certificate);
+        }
     }
     let is_owner = owner_person_id.as_deref() == Some(&advertisement.payload.person_id)
         || owner_public_key.as_deref() == Some(public_key.as_str())

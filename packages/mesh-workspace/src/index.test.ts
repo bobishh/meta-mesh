@@ -609,6 +609,26 @@ describe("Mesh records cryptographic admission (src/sync/meshRecords.ts)", () =>
       expect(verified.grant?.signerKeyId).toBe(ownerSecondary.deviceId)
     })
 
+    it("admits a signed editor route when its owner certificate set matches the saved credentials", async () => {
+      const owner = await createProfile("Workspace Owner")
+      const editor = await createProfile("Workspace Editor")
+      const enrolledDevices = await Promise.all(Array.from({ length: 16 }, (_, index) =>
+        createSecondaryDevice(owner, `Owner Device ${index}`)))
+      const issuer = enrolledDevices[0]!
+      const ownerCertificates = [owner.certificate, ...enrolledDevices.map(device => device.certificate)]
+      const grant: WorkspaceGrant = await signEnvelope(issuer.privateKey, {
+        kind: "workspace-grant", version: 1, grantId: crypto.randomUUID(), workspaceId,
+        personId: editor.identity.personId, role: "editor",
+      }, issuer.deviceId)
+      const bundle = await createWorkspaceMemberBundle(editor, {
+        workspaceId, endpoint: "iroh://editor", grant, ownerPublicKey: owner.identity.publicKey, ownerCertificates,
+      })
+
+      await expect(verifyWorkspaceMemberBundle(bundle, {
+        workspaceId, ownerPublicKey: owner.identity.publicKey, ownerCertificates,
+      })).resolves.toMatchObject({ role: "editor", ownerCertificates })
+    })
+
     it("Given a stale owner chain, when a peer carries the enrolled owner certificate, then its grant verifies", async () => {
       const owner = await createProfile("Workspace Owner Alice")
       const ownerSecondary = await createSecondaryDevice(owner, "Owner Phone")
