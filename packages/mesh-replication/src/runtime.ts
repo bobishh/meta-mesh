@@ -90,6 +90,7 @@ export type RustStateCore = {
     "mergeVote" | "createClaim" | "mergeClaim" | "verifyTarget" | "createTransfer" |
     "persistProposal" | "confirmDelivery" | "mergeTransfer" | "createGrant" | "persistGrant"
   >
+  decideOpenWorkspaceAccess(input: unknown, graph: Record<string, string[]>, nowMs: number): "owner" | "editor" | "visitor" | "automation"
   decideWorkspaceAccess(input: unknown, nowMs: number): "owner" | "editor" | "visitor"
   validateMeshCatalog(raw: unknown, nowMs: number): unknown
   validateMeshHandshake(raw: unknown, expectedWorkspaceId?: string): unknown

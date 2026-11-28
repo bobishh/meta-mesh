@@ -277,6 +277,10 @@ export class WasmStateCore {
     static createScopeGenesis(raw: any): any;
     static createScopeGenesisPayload(raw: any): any;
     static credentialBelongsToProfile(credential: any, person_id: string, public_key: string): boolean;
+    /**
+     * Only local clients with a loaded document may supply its control frontier graph.
+     */
+    static decideOpenWorkspaceAccess(raw: any, graph: any, now_ms: number): any;
     static decideOwnerCredential(existing_owner_person_id: string | null | undefined, local_person_id: string): string;
     static decideWorkspaceAccess(raw: any, now_ms: number, service_access?: any | null): any;
     static decodeMeshHandshake(frame: Uint8Array, expected_type: string, secret: string, workspace_id: string): any;
@@ -763,6 +767,7 @@ export interface InitOutput {
     readonly wasmstatecore_createScopeGenesis: (a: any) => [number, number, number];
     readonly wasmstatecore_createScopeGenesisPayload: (a: any) => [number, number, number];
     readonly wasmstatecore_credentialBelongsToProfile: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly wasmstatecore_decideOpenWorkspaceAccess: (a: any, b: any, c: number) => [number, number, number];
     readonly wasmstatecore_decideOwnerCredential: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly wasmstatecore_decideWorkspaceAccess: (a: any, b: number, c: number) => [number, number, number];
     readonly wasmstatecore_decodeMeshHandshake: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];

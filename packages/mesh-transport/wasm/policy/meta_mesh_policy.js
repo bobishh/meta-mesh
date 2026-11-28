@@ -2701,6 +2701,20 @@ export class WasmStateCore {
         return ret[0] !== 0;
     }
     /**
+     * Only local clients with a loaded document may supply its control frontier graph.
+     * @param {any} raw
+     * @param {any} graph
+     * @param {number} now_ms
+     * @returns {any}
+     */
+    static decideOpenWorkspaceAccess(raw, graph, now_ms) {
+        const ret = wasm.wasmstatecore_decideOpenWorkspaceAccess(raw, graph, now_ms);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * @param {string | null | undefined} existing_owner_person_id
      * @param {string} local_person_id
      * @returns {string}

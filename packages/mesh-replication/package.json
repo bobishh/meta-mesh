@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./protocol": "./src/protocol.ts",
+    "./open-workspace-history": "./src/openWorkspaceHistory.ts",
     "./automerge": "./src/automerge.ts",
     "./identity-mesh": "./src/identityMesh.ts",
     "./gossip": "./src/gossip.ts",

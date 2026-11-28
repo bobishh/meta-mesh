@@ -53,6 +53,33 @@ pub fn decide_workspace_access_with_service(
     service: Option<&WorkspaceAutomationServiceAccess>,
     now_ms: i128,
 ) -> Result<WorkspaceRole, String> {
+    resolve_access(input, service, now_ms, || {
+        ValidatedWorkspaceWriteAuthorizationContext::from_snapshot(&input.snapshot, now_ms)
+    })
+}
+
+/// Local adapter for an already opened Automerge document. The graph must come from
+/// that document. Network admission always uses the serialized-document verifier.
+pub fn decide_open_workspace_access(
+    input: &WorkspaceAccessDecisionInput,
+    control_graph: &std::collections::HashMap<String, Vec<String>>,
+    now_ms: i128,
+) -> Result<WorkspaceRole, String> {
+    resolve_access(input, None, now_ms, || {
+        ValidatedWorkspaceWriteAuthorizationContext::from_history(
+            &input.snapshot,
+            now_ms,
+            Some(control_graph),
+        )
+    })
+}
+
+fn resolve_access(
+    input: &WorkspaceAccessDecisionInput,
+    service: Option<&WorkspaceAutomationServiceAccess>,
+    now_ms: i128,
+    context: impl FnOnce() -> Result<ValidatedWorkspaceWriteAuthorizationContext, String>,
+) -> Result<WorkspaceRole, String> {
     if input.identity.person_id.is_empty()
         || input.device_id.is_empty()
         || input.departures.len() > 512
@@ -74,8 +101,7 @@ pub fn decide_workspace_access_with_service(
         &input.identity.certificates,
         DEFAULT_SIGNATURE_DOMAIN,
     )?;
-    let context =
-        ValidatedWorkspaceWriteAuthorizationContext::from_snapshot(&input.snapshot, now_ms)?;
+    let context = context()?;
     if context.device_was_revoked(&input.identity.person_id, &input.device_id) {
         return Ok(WorkspaceRole::Visitor);
     }

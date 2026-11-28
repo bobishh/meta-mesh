@@ -1,3 +1,5 @@
+import * as A from "@automerge/automerge"
+import { openWorkspaceControlGraph } from "./openWorkspaceHistory"
 import { expect, it } from "vitest"
 import { fromBase64Url } from "@meta-uber/mesh-identity"
 import { meshRustRuntime } from "./runtime"
@@ -27,4 +29,19 @@ it.each(cases)("Given Native history control vector $name, when packaged policy 
     allowed = false
   }
   expect(allowed).toBe(vector.allowed)
+})
+
+it.each(cases)("Given Native history control vector $name, when an open document resolves its current owner, then preserve the full verifier's outcome", vector => {
+  const bytes = fromBase64Url(vector.document)
+  const doc = A.load(bytes)
+  try {
+    const identity = vector.control.expectedCurrentOwner as { certificates: Array<{ payload: { deviceId: string } }> }
+    const input = { identity, deviceId: identity.certificates[0]!.payload.deviceId,
+      snapshot: { ...vector.control, document: [] } }
+    const policy = meshRustRuntime().state
+    const full = () => policy.decideWorkspaceAccess({ ...input, snapshot: { ...vector.control, document: Array.from(bytes) } }, 0)
+    const local = () => policy.decideOpenWorkspaceAccess(input, openWorkspaceControlGraph(doc, vector.control), 0)
+    if (vector.allowed) expect(local()).toBe(full())
+    else { expect(full).toThrow(); expect(local).toThrow() }
+  } finally { A.free(doc) }
 })

@@ -1143,6 +1143,22 @@ impl WasmStateCore {
         to_value(&meta_mesh_core::plan_authority_command(input).map_err(js_error)?)
     }
 
+    /// Only local clients with a loaded document may supply its control frontier graph.
+    #[wasm_bindgen(js_name = decideOpenWorkspaceAccess)]
+    pub fn decide_open_workspace_access(
+        raw: JsValue,
+        graph: JsValue,
+        now_ms: f64,
+    ) -> Result<JsValue, JsValue> {
+        let role = meta_mesh_core::decide_open_workspace_access(
+            &from_value(raw)?,
+            &from_value(graph)?,
+            i128::from(integer(now_ms, "Invalid access decision timestamp")?),
+        )
+        .map_err(js_error)?;
+        to_value(&role)
+    }
+
     #[wasm_bindgen(js_name = decideWorkspaceAccess)]
     pub fn decide_workspace_access(
         raw: JsValue,

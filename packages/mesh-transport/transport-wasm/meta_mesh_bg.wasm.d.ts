@@ -257,6 +257,7 @@ export const wasmstatecore_createScopeControlTransferPayload: (a: any, b: number
 export const wasmstatecore_createScopeGenesis: (a: any) => [number, number, number];
 export const wasmstatecore_createScopeGenesisPayload: (a: any) => [number, number, number];
 export const wasmstatecore_credentialBelongsToProfile: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
+export const wasmstatecore_decideOpenWorkspaceAccess: (a: any, b: any, c: number) => [number, number, number];
 export const wasmstatecore_decideOwnerCredential: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const wasmstatecore_decideWorkspaceAccess: (a: any, b: number, c: number) => [number, number, number];
 export const wasmstatecore_decodeMeshHandshake: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];

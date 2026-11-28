@@ -55,7 +55,7 @@ pub mod write_evidence;
 
 pub use access::{
     WorkspaceAccessDecisionInput, WorkspaceAutomationServiceAccess, WorkspaceDepartureEvidence,
-    decide_workspace_access, decide_workspace_access_with_service,
+    decide_open_workspace_access, decide_workspace_access, decide_workspace_access_with_service,
 };
 
 pub use authority::{

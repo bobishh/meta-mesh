@@ -437,8 +437,18 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
         raw: &WorkspaceWriteAuthorizationSnapshot,
         now_ms: i128,
     ) -> Result<Self, String> {
+        if raw.document.is_empty() {
+            return Err("Invalid workspace write authority context".into());
+        }
+        Self::from_history(raw, now_ms, None)
+    }
+
+    pub(crate) fn from_history(
+        raw: &WorkspaceWriteAuthorizationSnapshot,
+        now_ms: i128,
+        open_graph: Option<&DocumentGraph>,
+    ) -> Result<Self, String> {
         if raw.workspace_id.is_empty()
-            || raw.document.is_empty()
             || raw.ownership_transfers.len() > 32
             || raw.succession_claims.len() > 32
             || raw.revocations.len() > 512
@@ -449,14 +459,21 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
         }
         validate_authority(&raw.genesis_owner)?;
         validate_authority(&raw.expected_current_owner)?;
-        let by_hash = document_hashes(&raw.document)?;
+        let loaded;
+        let by_hash = match open_graph {
+            Some(graph) => graph,
+            None => {
+                loaded = document_hashes(&raw.document)?;
+                &loaded
+            }
+        };
         let (current_owner, historical_owners, ownership_frontiers) =
             verified_ownership_chain_with_graph(
                 raw,
                 now_ms,
                 &std::collections::HashSet::new(),
                 true,
-                &by_hash,
+                by_hash,
             )?;
         if current_owner.person_id != raw.expected_current_owner.person_id
             || current_owner.public_key != raw.expected_current_owner.public_key
@@ -471,7 +488,7 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
             &current_owner.person_id,
             &ownership_frontiers,
             now_ms,
-            &by_hash,
+            by_hash,
         )?;
         // The final pass builds the retained frontiers after checking revocations.
         // Release this history-sized temporary before allocating its replacement.
@@ -481,7 +498,7 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
             .cloned()
             .collect::<std::collections::HashSet<_>>();
         let (current_owner, historical_owners, historical_hashes) =
-            verified_ownership_chain_with_graph(raw, now_ms, &revoked_people, true, &by_hash)?;
+            verified_ownership_chain_with_graph(raw, now_ms, &revoked_people, true, by_hash)?;
         let mut revoked_devices = std::collections::HashMap::<
             (String, String),
             Vec<std::collections::HashSet<String>>,
@@ -530,11 +547,11 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
             if payload.restores.is_some() || restored.contains(&evidence.record.signature) {
                 continue;
             }
-            let hashes = ancestry(&payload.workspace_heads, &by_hash)?;
+            let hashes = ancestry(&payload.workspace_heads, by_hash)?;
             let key = (payload.person_id.clone(), payload.device_id.clone());
             revoked_devices.entry(key).or_default().push(hashes);
         }
-        let departure_boundaries = verified_departure_boundaries(raw, now_ms, &by_hash)?;
+        let departure_boundaries = verified_departure_boundaries(raw, now_ms, by_hash)?;
         Ok(Self {
             workspace_id: raw.workspace_id.clone(),
             current_owner,
@@ -1390,6 +1407,27 @@ mod tests {
             WorkspaceRole::Owner
         );
         DOCUMENT_GRAPH_LOADS.with(|loads| assert_eq!(loads.get(), 1));
+    }
+
+    #[test]
+    fn local_access_on_an_open_document_uses_only_its_control_frontiers() {
+        let (owner, _, device_id, _) = authority([121; 32], [122; 32]);
+        let mut input = crate::WorkspaceAccessDecisionInput {
+            snapshot: snapshot(owner.clone()),
+            identity: owner,
+            device_id,
+            grant: None,
+            departures: vec![],
+            legacy_authority_evidence: vec![],
+        };
+        input.snapshot.document.clear();
+        DOCUMENT_GRAPH_LOADS.with(|loads| loads.set(0));
+        assert_eq!(
+            crate::decide_open_workspace_access(&input, &Default::default(), 100).unwrap(),
+            WorkspaceRole::Owner
+        );
+        DOCUMENT_GRAPH_LOADS.with(|loads| assert_eq!(loads.get(), 0));
+        assert!(crate::decide_workspace_access(&input, 100).is_err());
     }
 
     fn transfer(
