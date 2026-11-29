@@ -2,6 +2,9 @@ export type RustStateCore = {
   resourceAccess(input: unknown): unknown
   causalAdmissionPolicyId(): string
   evaluateCausalAdmission(input: unknown): unknown
+  evaluateCausalAdmissionFromFrontier(frontier: { heads: string[]; changeCount: number; containsAutomation: boolean }, input: unknown): {
+    plan: unknown; reusedChanges: number; evaluatedChanges: number
+  }
   evaluateCausalAdmissionExtension(baseDocument: Uint8Array, trustedDecisions: unknown, input: unknown): {
     plan: unknown; reusedChanges: number; evaluatedChanges: number
   }

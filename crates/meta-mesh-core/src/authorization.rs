@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+
+use automerge::{AutoCommit, ChangeHash};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -433,6 +436,20 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
         Ok(context)
     }
 
+    pub(crate) fn from_valid_document_causal(
+        raw: &WorkspaceWriteAuthorizationSnapshot,
+        document: &mut AutoCommit,
+        suffix: &HashSet<ChangeHash>,
+        records: &[IncomingWorkspaceChangeAuthorization],
+        needed: &HashSet<&String>,
+    ) -> Result<Self, String> {
+        validate_snapshot_limits(raw)?;
+        let graph = project_authority_boundaries(raw, document, suffix, records, needed);
+        let mut context = Self::from_history(raw, i128::MAX / 2, Some(&graph))?;
+        context.enforce_automation_expiry = false;
+        Ok(context)
+    }
+
     pub(crate) fn from_snapshot(
         raw: &WorkspaceWriteAuthorizationSnapshot,
         now_ms: i128,
@@ -448,15 +465,7 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
         now_ms: i128,
         open_graph: Option<&DocumentGraph>,
     ) -> Result<Self, String> {
-        if raw.workspace_id.is_empty()
-            || raw.ownership_transfers.len() > 32
-            || raw.succession_claims.len() > 32
-            || raw.revocations.len() > 512
-            || raw.departures.len() > 512
-            || raw.device_revocations.len() > MAX_WORKSPACE_DEVICE_REVOCATIONS
-        {
-            return Err("Invalid workspace write authority context".to_string());
-        }
+        validate_snapshot_limits(raw)?;
         validate_authority(&raw.genesis_owner)?;
         validate_authority(&raw.expected_current_owner)?;
         let loaded;
@@ -848,6 +857,107 @@ pub(crate) fn verified_ownership_chain(
 
 type DocumentGraph = std::collections::HashMap<String, Vec<String>>;
 
+fn validate_snapshot_limits(raw: &WorkspaceWriteAuthorizationSnapshot) -> Result<(), String> {
+    if raw.workspace_id.is_empty()
+        || raw.ownership_transfers.len() > 32
+        || raw.succession_claims.len() > 32
+        || raw.revocations.len() > 512
+        || raw.departures.len() > 512
+        || raw.device_revocations.len() > MAX_WORKSPACE_DEVICE_REVOCATIONS
+    {
+        return Err("Invalid workspace write authority context".into());
+    }
+    Ok(())
+}
+
+// Keep signed frontier membership only for hashes the causal evaluator can ask about.
+fn project_authority_boundaries(
+    raw: &WorkspaceWriteAuthorizationSnapshot,
+    document: &mut AutoCommit,
+    suffix: &HashSet<ChangeHash>,
+    records: &[IncomingWorkspaceChangeAuthorization],
+    needed: &HashSet<&String>,
+) -> DocumentGraph {
+    let owners = raw.ownership_transfers.iter().map(|record| &record.payload.workspace_heads)
+        .chain(raw.succession_claims.iter().map(|record| &record.payload.workspace_heads));
+    let access = raw.revocations.iter().map(|record| &record.payload.workspace_heads)
+        .chain(raw.device_revocations.iter().map(|value| &value.record.payload.workspace_heads))
+        .chain(raw.departures.iter().map(|value| &value.record.payload.workspace_heads));
+    let mut graph = DocumentGraph::new();
+    let no_historical_queries = HashSet::new();
+    for head in access.filter(|heads| heads.len() <= crate::authority::MAX_WORKSPACE_HEADS)
+        .flatten().collect::<HashSet<_>>()
+    {
+        project_signed_head(document, head, suffix, &no_historical_queries, &mut graph);
+    }
+    if raw.ownership_transfers.is_empty() && raw.succession_claims.is_empty() {
+        return graph;
+    }
+    let prior_owner_controls = raw.revocations.iter()
+        .filter(|record| record.payload.owner_person_id != raw.expected_current_owner.person_id)
+        .map(|record| &record.payload.workspace_heads)
+        .chain(raw.device_revocations.iter()
+            .filter(|value| value.signer.person_id != raw.expected_current_owner.person_id)
+            .map(|value| &value.record.payload.workspace_heads))
+        .filter(|heads| heads.len() <= crate::authority::MAX_WORKSPACE_HEADS)
+        .flatten();
+    let attested_hashes = records.iter().filter(|record| {
+        let hashes = &record.signed.payload.hashes;
+        hashes.len() <= MAX_WORKSPACE_CHANGE_AUTHORIZATION_HASHES && hashes.iter().any(|hash| needed.contains(hash))
+            && record.grant.as_ref().and_then(|grant| grant.payload.automation.as_ref())
+                .is_some_and(|scope| scope.service.is_some())
+    }).flat_map(|record| &record.signed.payload.hashes);
+    let historical_queries = prior_owner_controls.chain(attested_hashes)
+        .filter_map(|hash| hash.parse::<ChangeHash>().ok())
+        .filter(|hash| !suffix.contains(hash) && document.get_change_meta_by_hash(hash).is_some())
+        .collect();
+    for head in owners.filter(|heads| heads.len() <= crate::authority::MAX_WORKSPACE_HEADS)
+        .flatten().collect::<HashSet<_>>()
+    {
+        project_signed_head(document, head, suffix, &historical_queries, &mut graph);
+    }
+    graph
+}
+
+fn project_signed_head(
+    document: &mut AutoCommit,
+    signed_head: &str,
+    suffix: &HashSet<ChangeHash>,
+    historical_queries: &HashSet<ChangeHash>,
+    graph: &mut DocumentGraph,
+) {
+    let Ok(head) = signed_head.parse::<ChangeHash>() else { return };
+    if signed_head != head.to_string() {
+        return;
+    }
+    let Some(metadata) = document.get_change_meta_by_hash(&head) else { return };
+    let head_in_suffix = suffix.contains(&head);
+    let mut remaining_historical = historical_queries.len() - usize::from(historical_queries.contains(&head));
+    let mut reachable = Vec::new();
+    if head_in_suffix || remaining_historical > 0 {
+        let mut pending = metadata.deps;
+        let mut visited = HashSet::from([head]);
+        while let Some(hash) = pending.pop() {
+            let in_suffix = head_in_suffix && suffix.contains(&hash);
+            if (!in_suffix && remaining_historical == 0) || !visited.insert(hash) {
+                continue;
+            }
+            let historical = historical_queries.contains(&hash);
+            if in_suffix || historical {
+                let key = hash.to_string();
+                graph.entry(key.clone()).or_default();
+                reachable.push(key);
+                remaining_historical -= usize::from(historical);
+            }
+            if let Some(change) = document.get_change_meta_by_hash(&hash) {
+                pending.extend(change.deps);
+            }
+        }
+    }
+    graph.insert(signed_head.into(), reachable);
+}
+
+
 fn verified_ownership_chain_with_graph(
     raw: &WorkspaceWriteAuthorizationSnapshot,
     now_ms: i128,
@@ -957,6 +1067,7 @@ fn ancestry(
 
 #[cfg(test)]
 std::thread_local! {
+    pub(crate) static DOCUMENT_GRAPH_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DOCUMENT_GRAPH_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -967,16 +1078,15 @@ fn document_hashes(
     DOCUMENT_GRAPH_LOADS.with(|loads| loads.set(loads.get() + 1));
     let mut document = automerge::AutoCommit::load(document_bytes)
         .map_err(|_| "Invalid workspace authority document".to_string())?;
-    Ok(document
-        .get_changes(&[])
-        .iter()
-        .map(|change| {
-            (
-                change.hash().to_string(),
-                change.deps().iter().map(ToString::to_string).collect(),
-            )
-        })
-        .collect())
+    Ok(document_graph(&mut document))
+}
+
+fn document_graph(document: &mut automerge::AutoCommit) -> DocumentGraph {
+    #[cfg(test)]
+    DOCUMENT_GRAPH_WALKS.with(|walks| walks.set(walks.get() + 1));
+    document.get_changes_meta(&[]).into_iter()
+        .map(|change| (change.hash.to_string(), change.deps.iter().map(ToString::to_string).collect()))
+        .collect()
 }
 
 fn verified_revocation_boundaries(
@@ -1285,6 +1395,36 @@ mod tests {
         DeviceCertificatePayload, certificate_hash, public_key_from_seed, sign_device_certificate,
         sign_json_envelope,
     };
+
+    #[test]
+    fn projected_boundaries_match_full_membership_for_queried_old_and_concurrent_changes() {
+        use automerge::{ROOT, transaction::Transactable};
+
+        let mut document = AutoCommit::new();
+        document.put(ROOT, "board", "created").unwrap();
+        let genesis = document.commit().unwrap();
+        document.put(ROOT, "board", "retained").unwrap();
+        let base = document.commit().unwrap();
+        let mut branch = document.fork_at(&[genesis]).unwrap();
+        branch.put(ROOT, "board", "concurrent").unwrap();
+        let concurrent = branch.commit().unwrap();
+        document.put(ROOT, "board", "extended").unwrap();
+        let next = document.commit().unwrap();
+        document.merge(&mut branch).unwrap();
+
+        let suffix = HashSet::from([concurrent, next]);
+        let historical_queries = HashSet::from([genesis, base]);
+        let full = document_graph(&mut document);
+        let mut projected = DocumentGraph::new();
+        for boundary in [genesis, base, concurrent, next] {
+            project_signed_head(&mut document, &boundary.to_string(),
+                &suffix, &historical_queries, &mut projected);
+        }
+        for boundary in [genesis, base, concurrent, next] {
+            let heads = [boundary.to_string()];
+            assert_eq!(ancestry(&heads, &projected).unwrap(), ancestry(&heads, &full).unwrap());
+        }
+    }
 
     fn signed_grant(
         seed: &[u8; 32],

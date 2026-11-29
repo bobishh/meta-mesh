@@ -220,6 +220,7 @@ export const wasmstatecore_encodeMeshHandshake: (a: number, b: number, c: number
 export const wasmstatecore_encodeWorkspaceSet: (a: any) => [number, number, number, number];
 export const wasmstatecore_evaluateCausalAdmission: (a: any) => [number, number, number];
 export const wasmstatecore_evaluateCausalAdmissionExtension: (a: number, b: number, c: any, d: any) => [number, number, number];
+export const wasmstatecore_evaluateCausalAdmissionFromFrontier: (a: any, b: any) => [number, number, number];
 export const wasmstatecore_hasAuthorityConflict: (a: any) => [number, number, number];
 export const wasmstatecore_hasConflictingOwnershipTransfers: (a: any) => [number, number, number];
 export const wasmstatecore_hasLeftWorkspace: (a: any, b: number, c: number, d: any) => [number, number, number];

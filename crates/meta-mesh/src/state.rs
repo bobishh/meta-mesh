@@ -601,6 +601,19 @@ impl WasmStateCore {
         )
     }
 
+    #[wasm_bindgen(js_name = evaluateCausalAdmissionFromFrontier)]
+    pub fn evaluate_causal_admission_from_frontier(frontier: JsValue, raw: JsValue) -> Result<JsValue, JsValue> {
+        let frontier = strict_protocol_value(frontier)?;
+        let input = strict_causal_input(raw)?;
+        let mut result = meta_mesh_core::causal_admission::evaluate_causal_admission_from_frontier(frontier, input).map_err(js_error)?;
+        let document = std::mem::take(&mut result.plan.authorized_document);
+        let value = to_value(&result)?;
+        let plan = js_sys::Reflect::get(&value, &JsValue::from_str("plan"))?;
+        let bytes = js_sys::Uint8Array::from(document.as_slice());
+        js_sys::Reflect::set(&plan, &JsValue::from_str("authorizedDocument"), bytes.as_ref())?;
+        Ok(value)
+    }
+
     #[wasm_bindgen(js_name = evaluateCausalAdmissionExtension)]
     pub fn evaluate_causal_admission_extension(base_document: &[u8], trusted_decisions: JsValue, raw: JsValue) -> Result<JsValue, JsValue> {
         let decisions: Vec<meta_mesh_core::causal_admission::CausalAdmissionDecision> = strict_protocol_value(trusted_decisions)?;
@@ -1834,7 +1847,12 @@ fn strict_causal_input(value: JsValue) -> Result<meta_mesh_core::causal_admissio
     if !js_sys::Object::has_own(&snapshot, &document_key) { return Err(js_error("Missing causal admission document")); }
     // Keep byte vectors out of serde_json::Value; TypedArrays are not JSON values.
     // All original metadata, including unknown fields, still passes strict parsing.
-    let document: Vec<u8> = from_value(js_sys::Reflect::get(&snapshot, &document_key)?)?;
+    let document_value = js_sys::Reflect::get(&snapshot, &document_key)?;
+    let document: Vec<u8> = if document_value.is_instance_of::<js_sys::Uint8Array>() {
+        document_value.unchecked_into::<js_sys::Uint8Array>().to_vec()
+    } else {
+        from_value(document_value)?
+    };
     js_sys::Reflect::set(&snapshot, &document_key, &js_sys::Array::new())?;
     js_sys::Reflect::set(&source, &snapshot_key, &snapshot)?;
     let pending_key = JsValue::from_str("pendingChangeBytes");

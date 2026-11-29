@@ -586,7 +586,7 @@ export async function verifyOwnerReconnectOffer(input: {
   } else if (payload.scopeId !== session.workspaceId) {
     throw new Error("Owner reconnect offer has an unexpected storage scope")
   }
-  validateCausalWorkspace(source.workspace, source.workspaceAuthority, source.workspaceAccessSnapshot,
+  admitOwnerRecoverySnapshot(source.workspace, source.workspaceAuthority, source.workspaceAccessSnapshot,
     input.knownWorkspaceAuthority, session.workspaceId, now)
   return {
     workspaceId: session.workspaceId, workspace: source.workspace, workspaceAuthority: source.workspaceAuthority,
@@ -1017,7 +1017,7 @@ function validateReplicaConfig(config: OwnerReplicaConfig, workspaceId: string, 
   if (decodeBlindBytes(config.contentKey).byteLength !== 32) throw new Error("Invalid owner replica content key")
 }
 
-function validateCausalWorkspace(workspace: unknown, proof: OwnerReconnectWorkspaceProof, snapshotValue: unknown,
+function admitOwnerRecoverySnapshot(workspace: unknown, proof: OwnerReconnectWorkspaceProof, snapshotValue: unknown,
   known: unknown, workspaceId: string, now: number): void {
   validateOwnerWorkspace(workspace, workspaceId, proof.authority.currentOwner.personId)
   const bundle = proof as OwnerReconnectWorkspaceProof & { authority: OwnerReconnectAuthority; records?: unknown[]; pages?: unknown[][] }

@@ -677,9 +677,12 @@ fn concurrent_human_move_wins_over_automation_move_in_causal_projection() {
         records: vec![input.records[0].clone()], snapshot: snapshot(owner, base_document.clone()),
         pending_change_bytes: vec![], now_ms: 100,
     }).unwrap();
-    let extension = evaluate_causal_admission_extension(&base_document, admitted_base.decisions, input.clone());
-    assert!(extension.unwrap_err().starts_with("Causal admission extension is not applicable:"));
+    let extension = evaluate_causal_admission_extension(&base_document, admitted_base.decisions, input.clone()).unwrap();
     let result = evaluate_causal_admission(input).unwrap();
+    assert_eq!(extension.evaluated_changes, 2);
+    assert_eq!(extension.plan.decisions, result.decisions);
+    assert_eq!(AutoCommit::load(&extension.plan.authorized_document).unwrap().get_heads(),
+        AutoCommit::load(&result.authorized_document).unwrap().get_heads());
     assert!(matches!(
         result
             .decisions

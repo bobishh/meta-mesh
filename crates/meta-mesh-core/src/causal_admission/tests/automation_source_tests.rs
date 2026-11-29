@@ -197,14 +197,15 @@ fn received_automation_suffix_preserves_complete_base_and_matches_full_move_poli
         base_input.records.truncate(1);
         let base = evaluate_causal_admission(base_input).unwrap();
         let full = evaluate_causal_admission(input.clone()).unwrap();
-        let extension = evaluate_causal_admission_extension(&base_document, base.decisions, input);
+        let extension = evaluate_causal_admission_extension(&base_document, base.decisions, input).unwrap();
+        assert_eq!(extension.reused_changes, 2);
+        assert_eq!(extension.evaluated_changes, 1);
+        assert_eq!(extension.plan.decisions, full.decisions);
+        assert_eq!(AutoCommit::load(&extension.plan.authorized_document).unwrap().get_heads(),
+            AutoCommit::load(&full.authorized_document).unwrap().get_heads());
         if forbidden_root {
             assert!(full.decisions.iter().any(|decision| matches!(decision.status, CausalAdmissionStatus::Quarantined { .. })));
-            assert!(extension.unwrap_err().starts_with("Causal admission extension is not applicable:"));
         } else {
-            let extension = extension.unwrap();
-            assert_eq!(extension.reused_changes, 2);
-            assert_eq!(extension.evaluated_changes, 1);
             assert_eq!(extension.plan, full);
         }
     }

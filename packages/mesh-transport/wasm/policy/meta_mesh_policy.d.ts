@@ -291,6 +291,7 @@ export class WasmStateCore {
     static encodeWorkspaceSet(entries: any): Uint8Array;
     static evaluateCausalAdmission(raw: any): any;
     static evaluateCausalAdmissionExtension(base_document: Uint8Array, trusted_decisions: any, raw: any): any;
+    static evaluateCausalAdmissionFromFrontier(frontier: any, raw: any): any;
     static hasAuthorityConflict(raw: any): boolean;
     static hasConflictingOwnershipTransfers(records: any): boolean;
     static hasLeftWorkspace(credential: any, person_id: string, grant: any): boolean;
@@ -778,6 +779,7 @@ export interface InitOutput {
     readonly wasmstatecore_encodeWorkspaceSet: (a: any) => [number, number, number, number];
     readonly wasmstatecore_evaluateCausalAdmission: (a: any) => [number, number, number];
     readonly wasmstatecore_evaluateCausalAdmissionExtension: (a: number, b: number, c: any, d: any) => [number, number, number];
+    readonly wasmstatecore_evaluateCausalAdmissionFromFrontier: (a: any, b: any) => [number, number, number];
     readonly wasmstatecore_hasAuthorityConflict: (a: any) => [number, number, number];
     readonly wasmstatecore_hasConflictingOwnershipTransfers: (a: any) => [number, number, number];
     readonly wasmstatecore_hasLeftWorkspace: (a: any, b: number, c: number, d: any) => [number, number, number];

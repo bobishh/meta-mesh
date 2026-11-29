@@ -2875,6 +2875,18 @@ export class WasmStateCore {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * @param {any} frontier
+     * @param {any} raw
+     * @returns {any}
+     */
+    static evaluateCausalAdmissionFromFrontier(frontier, raw) {
+        const ret = wasm.wasmstatecore_evaluateCausalAdmissionFromFrontier(frontier, raw);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * @param {any} raw
      * @returns {boolean}
      */

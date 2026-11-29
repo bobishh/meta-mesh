@@ -71,7 +71,17 @@ pub struct CausalAdmissionExtension {
 
 struct AdmittedPrefix {
     heads: Vec<automerge::ChangeHash>,
+    change_count: usize,
+    contains_automation: bool,
     decisions: Vec<CausalAdmissionDecision>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VerifiedAdmissionFrontier {
+    pub heads: Vec<String>,
+    pub change_count: usize,
+    pub contains_automation: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,12 +162,44 @@ pub fn evaluate_causal_admission_extension(
     }
     drop(base);
     let reused_changes = decisions.len();
-    let plan = evaluate_causal_admission_inner(input, None, Some(AdmittedPrefix { heads, decisions }))?;
+    let contains_automation = decisions.iter().any(|decision|
+        matches!(decision.status, CausalAdmissionStatus::Admitted { role: WorkspaceRole::Automation }));
+    let plan = evaluate_causal_admission_inner(input, None, Some(AdmittedPrefix {
+        heads, decisions, change_count: reused_changes, contains_automation,
+    }))?;
     Ok(CausalAdmissionExtension {
         evaluated_changes: plan.decisions.len() - reused_changes,
         reused_changes,
         plan,
     })
+}
+
+/// Admit a tail using a checkpoint already authenticated by durable storage.
+/// The checkpoint supplies the committed heads and its classification remains
+/// with the caller. Passing peer-provided heads here would bypass admission.
+pub fn evaluate_causal_admission_from_frontier(
+    frontier: VerifiedAdmissionFrontier,
+    input: CausalAdmissionInput,
+) -> Result<CausalAdmissionExtension, String> {
+    if frontier.heads.is_empty() || frontier.heads.len() > 1024 || frontier.change_count == 0
+        || !input.pending_change_bytes.is_empty()
+    {
+        return Err(extension_not_applicable("invalid retained frontier"));
+    }
+    let heads = frontier.heads.iter().map(|hash| hash.parse::<automerge::ChangeHash>()
+        .map_err(|_| extension_not_applicable("invalid retained frontier head")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut distinct_heads = heads.clone();
+    distinct_heads.sort_unstable();
+    distinct_heads.dedup();
+    if distinct_heads.len() != heads.len() {
+        return Err(extension_not_applicable("duplicate retained frontier head"));
+    }
+    let reused_changes = frontier.change_count;
+    let plan = evaluate_causal_admission_inner(input, None, Some(AdmittedPrefix {
+        heads, change_count: reused_changes, contains_automation: frontier.contains_automation, decisions: Vec::new(),
+    }))?;
+    Ok(CausalAdmissionExtension { evaluated_changes: plan.decisions.len(), reused_changes, plan })
 }
 
 fn extension_not_applicable(reason: &str) -> String {
@@ -274,15 +316,23 @@ fn evaluate_causal_admission_inner(
         }
     }
     let mut changes = raw.get_changes(prefix.as_ref().map_or(&[], |prefix| prefix.heads.as_slice()));
-    if prefix.as_ref().is_some_and(|prefix| prefix.decisions.iter()
-        .any(|decision| matches!(decision.status, CausalAdmissionStatus::Admitted { role: WorkspaceRole::Automation })))
-    {
+    if prefix.as_ref().is_some_and(|prefix| prefix.contains_automation) {
         require_parent_conflict_free_suffix(&raw, &changes)?;
     }
-    // Loaded history is large even when its serialized snapshot is tiny.
-    // Release it before authority verification loads the same snapshot.
-    drop(raw);
-    let mut raw = None;
+    // Dependencies of materialized changes outside this suffix are in the
+    // admitted prefix. Keep only those references needed by the tail.
+    let suffix_hashes = prefix.as_ref().map(|_| changes.iter().map(Change::hash).collect::<HashSet<_>>());
+    let inherited_dependencies = if let Some(suffix_hashes) = suffix_hashes.as_ref()
+        .filter(|_| prefix.as_ref().is_some_and(|prefix| prefix.decisions.is_empty()))
+    {
+        changes.iter().flat_map(Change::deps).filter(|hash| !suffix_hashes.contains(hash)
+            && raw.get_change_meta_by_hash(hash).is_some()).map(ToString::to_string).collect::<HashSet<_>>()
+    } else {
+        HashSet::new()
+    };
+    // Full import can release the document before verifying historical controls.
+    // A retained frontier can reuse it when applying the tail.
+    let mut raw = prefix.as_ref().map(|_| raw);
     let mut seen = changes
         .iter()
         .map(|change| change.hash().to_string())
@@ -295,7 +345,7 @@ fn evaluate_causal_admission_inner(
             changes.push(change);
         }
     }
-    if changes.len().saturating_add(prefix.as_ref().map_or(0, |prefix| prefix.decisions.len())) > 1_000_000 {
+    if changes.len().saturating_add(prefix.as_ref().map_or(0, |prefix| prefix.change_count)) > 1_000_000 {
         return Err("Workspace change history exceeds size limit".into());
     }
     let nodes = changes
@@ -319,18 +369,27 @@ fn evaluate_causal_admission_inner(
     let base_statuses = prefix.as_ref().map(|prefix| prefix.decisions.iter()
         .map(|decision| (decision.hash.clone(), decision.status.clone())).collect::<HashMap<_, _>>()).unwrap_or_default();
     if let Some(prefix) = &prefix {
-        require_append_only_suffix(&nodes, &by_hash, &prefix.heads)?;
+        if !suffix_linearly_extends_base(&nodes, &by_hash, &prefix.heads)? {
+            // Scoped parent conflicts were checked above. Entity-map rebinding
+            // can invalidate the prefix. Source writes are checked against
+            // their dependencies and the resulting conflicts below.
+            if nodes.iter().any(change_may_rebind_workspace_entities) {
+                return Err(extension_not_applicable("concurrent entity-map replacement can reclassify the admitted prefix"));
+            }
+        }
     }
     let all_hashes = nodes
         .iter()
         .map(|node| node.hash.clone())
         .collect::<Vec<_>>();
     let _receiver_clock_metadata = input.now_ms;
-    let context =
-        crate::authorization::ValidatedWorkspaceWriteAuthorizationContext::from_snapshot_causal(
-            &input.snapshot,
-        )?;
     let needed = all_hashes.iter().filter(|hash| Some(hash.as_str()) != trusted_basis_hash).collect::<HashSet<_>>();
+    let context = if let (Some(document), Some(suffix_hashes)) = (raw.as_mut(), suffix_hashes.as_ref()) {
+        crate::authorization::ValidatedWorkspaceWriteAuthorizationContext::from_valid_document_causal(
+            &input.snapshot, document, suffix_hashes, &input.records, &needed)?
+    } else {
+        crate::authorization::ValidatedWorkspaceWriteAuthorizationContext::from_snapshot_causal(&input.snapshot)?
+    };
     let mut roles = HashMap::<String, WorkspaceRole>::new();
     let mut automation_scopes = HashMap::<String, AutomationGrantScope>::new();
     let mut automation_effects = HashMap::<String, AutomationEffect>::new();
@@ -449,6 +508,10 @@ fn evaluate_causal_admission_inner(
         .collect::<HashMap<_, _>>();
     statuses.extend(base_statuses);
     let mut application_source_creations = HashMap::<String, (Vec<String>, Option<ObjId>)>::new();
+    let mut touched_application_sources = prefix.is_some() && {
+        let document = admission_document(&mut raw, &input.snapshot.document)?;
+        nodes.iter().any(|node| application_source_change_may_touch(document, node))
+    };
     let mut entities_map_rebindings = HashMap::<String, ObjId>::new();
 
     let mut causal_roots = CausalRootCache::default();
@@ -468,7 +531,8 @@ fn evaluate_causal_admission_inner(
             if node
                 .dependencies
                 .iter()
-                .any(|dependency| !by_hash.contains_key(dependency.as_str()) && !statuses.contains_key(dependency))
+                .any(|dependency| !by_hash.contains_key(dependency.as_str()) && !statuses.contains_key(dependency)
+                    && !inherited_dependencies.contains(dependency))
             {
                 statuses.insert(
                     node.hash.clone(),
@@ -507,7 +571,7 @@ fn evaluate_causal_admission_inner(
                 matches!(
                     statuses.get(dependency),
                     Some(CausalAdmissionStatus::Admitted { .. })
-                )
+                ) || inherited_dependencies.contains(dependency)
             }) {
                 let own_status = if let Some(role) = roles.get(&node.hash).copied() {
                     if let Some(previous_entities_id) = workspace_entities_map_rebound(
@@ -523,6 +587,7 @@ fn evaluate_causal_admission_inner(
                     let source_result = {
                         let raw_document = admission_document(&mut raw, &input.snapshot.document)?;
                         if application_source_change_may_touch(raw_document, node) {
+                            touched_application_sources = true;
                             match causal_roots.change_views(raw_document, node) {
                                 Ok((before, after)) => {
                                     let result = application_source_change_allowed(
@@ -612,13 +677,16 @@ fn evaluate_causal_admission_inner(
         }
     }
 
-    let conflicted_sources = if application_source_creations.is_empty() {
+    let conflicted_sources = if application_source_creations.is_empty() && !(prefix.is_some() && touched_application_sources) {
         BTreeSet::new()
     } else {
         raw.as_mut()
             .map(application_source_conflicts)
             .unwrap_or_default()
     };
+    if prefix.is_some() && !conflicted_sources.is_empty() {
+        return Err(extension_not_applicable("application-source conflict can reclassify the admitted prefix"));
+    }
     for (hash, (created_ids, _)) in &application_source_creations {
         if created_ids.iter().any(|id| conflicted_sources.contains(id)) {
             statuses.insert(
@@ -647,7 +715,6 @@ fn evaluate_causal_admission_inner(
 
     // Scoped checks need history, but projection construction does not.
     drop(raw);
-    require_admitted_extension(prefix.is_some(), &statuses)?;
     // A verified snapshot already contains the exact authorized projection.
     // Replay is required only for excluded/pending changes or move conflicts.
     if !has_pending_bytes
@@ -670,7 +737,7 @@ fn evaluate_causal_admission_inner(
         AutoCommit::load(&input.snapshot.document)
             .map_err(|_| "Invalid workspace authority document".to_string())?
     } else {
-        build_authorized_projection(&nodes, &statuses)?
+        build_authorized_projection(&nodes, &statuses, &input.snapshot.document, prefix.as_ref())?
     };
     let conflicting_automation = automation_effects
         .iter()
@@ -693,7 +760,6 @@ fn evaluate_causal_admission_inner(
             },
         );
     }
-    require_admitted_extension(prefix.is_some(), &statuses)?;
     loop {
         let mut changed = false;
         for node in &nodes {
@@ -730,7 +796,7 @@ fn evaluate_causal_admission_inner(
         .values()
         .any(|status| !matches!(status, CausalAdmissionStatus::Admitted { .. }))
     {
-        authorized = build_authorized_projection(&nodes, &statuses)?;
+        authorized = build_authorized_projection(&nodes, &statuses, &input.snapshot.document, prefix.as_ref())?;
     }
 
     Ok(admission_plan(
@@ -758,13 +824,6 @@ fn admission_plan(
     }
 }
 
-fn require_admitted_extension(extension: bool, statuses: &HashMap<String, CausalAdmissionStatus>) -> Result<(), String> {
-    if extension && statuses.values().any(|status| !matches!(status, CausalAdmissionStatus::Admitted { .. })) {
-        return Err(extension_not_applicable("new evidence requires rebuilding the authorized projection"));
-    }
-    Ok(())
-}
-
 fn require_parent_conflict_free_suffix(raw: &AutoCommit, changes: &[Change]) -> Result<(), String> {
     use automerge::legacy::{Key, ObjectId};
     for change in changes {
@@ -786,25 +845,23 @@ fn require_parent_conflict_free_suffix(raw: &AutoCommit, changes: &[Change]) -> 
     Ok(())
 }
 
-fn require_append_only_suffix(
+fn suffix_linearly_extends_base(
     nodes: &[ChangeNode],
     by_hash: &HashMap<&str, &ChangeNode>,
     base_heads: &[automerge::ChangeHash],
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let included = nodes.iter().map(|node| node.hash.clone()).collect::<HashSet<_>>();
     let ordered = ordered_admitted_hashes(nodes.iter().map(|node| (node.hash.as_str(), node.dependencies.as_slice())), &included)
         .map_err(|_| extension_not_applicable("new changes do not form an admitted suffix"))?;
     let mut frontier = base_heads.iter().map(ToString::to_string).collect::<Vec<_>>();
     for hash in ordered {
         let node = by_hash[hash.as_str()];
-        // A chain cannot introduce a concurrent parent conflict that would
-        // retroactively reclassify a previously admitted Automation move.
         if frontier.iter().any(|head| !node.dependencies.contains(head)) {
-            return Err(extension_not_applicable("new changes do not linearly extend every admitted base head"));
+            return Ok(false);
         }
         frontier = vec![hash];
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Orders admitted changes in deterministic dependency layers. Building each
@@ -861,6 +918,8 @@ fn ordered_admitted_hashes<'a>(
 fn build_authorized_projection(
     nodes: &[ChangeNode],
     statuses: &HashMap<String, CausalAdmissionStatus>,
+    document: &[u8],
+    prefix: Option<&AdmittedPrefix>,
 ) -> Result<AutoCommit, String> {
     let remaining = nodes
         .iter()
@@ -886,7 +945,14 @@ fn build_authorized_projection(
         .iter()
         .map(|hash| node_by_hash[hash.as_str()].change.clone())
         .collect::<Vec<_>>();
-    let mut authorized = AutoCommit::new();
+    let mut authorized = if let Some(prefix) = prefix {
+        AutoCommit::load(document)
+            .map_err(|_| "Invalid workspace authority document")?
+            .fork_at(&prefix.heads)
+            .map_err(|_| extension_not_applicable("cannot restore admitted frontier"))?
+    } else {
+        AutoCommit::new()
+    };
     authorized
         .apply_changes(ordered_changes)
         .map_err(|_| "Unable to rebuild authorized workspace projection".to_string())?;
