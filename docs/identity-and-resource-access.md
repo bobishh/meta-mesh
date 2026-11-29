@@ -49,6 +49,16 @@ a controller Identity established by signed scope history, verify the attestatio
 signature, and enforce learned revocations. The chain does not replace workspace
 grants, resource policy, role, scope or storage-token binding checks.
 
+### Recovery and signed payloads
+
+A random 256-bit Ed25519 root defines the person ID. A 4-, 12-, or 24-word recovery phrase derives an AES-256-GCM wrapping key with PBKDF2-HMAC-SHA-256 and 600,000 iterations. Rewrapping changes recovery strength while preserving the person ID. The application stores and replicates the encrypted version-3 recovery envelope. Application-specific passphrases can wrap the same root in a separate envelope. Applications discard pre-envelope sessions. JavaScript recovery helpers are available through `@meta-uber/mesh-identity/recovery`.
+
+`signEnvelope` captures detached plain JSON before asynchronous signing. It omits undefined object members and requires defined, dense array entries. It rejects unsupported types, accessors, cycles, and non-finite numbers. Applications must encode binary data explicitly. The returned payload is the exact captured data covered by the signature.
+
+An approved device can publish its verified Identity authority to a new Rusty service through `createIdentityManagerAuthorityView`, which checks the manager certificate chain and revocations without requiring recovery material. App certificates lack this management role. For application genesis, `createLocalRootIdentityAuthorityView` requires the local root.
+
+`BrowserIdentityStore.refreshPresentation()` verifies durable presentation metadata against the current Identity, certificate, and keys. Unchanged labels retain the active profile and its in-flight signing guards. Concurrent reads share verification for the same cached profile and expected bytes. It rejects stale captures and real key, certificate, or Identity replacement without overwriting storage.
+
 ## Ordinary sign-in
 
 1. The application creates a fresh, bounded request for its exact origin and
@@ -297,6 +307,12 @@ For Repetitor, its local account must be explicitly linked to Identity before
 Identity-based ownership can replace the current account/token relationship.
 The provider must preserve that account's actual ownership; matching names or
 assuming that all users belong to one person is insufficient.
+
+### Workspace grants and authority storage
+
+`@meta-uber/mesh-workspace` exports `createAutomationWorkspaceGrant` for explicitly scoped automation. The host chooses the board, columns, fields, and expiry, provides a current signing guard, and persists the approval intent and its `grantId` for retries. The SDK validates and signs the wire data. `parseAutomationGrantScope` validates detached evidence and preserves its exact scope.
+
+`mesh-peer-store` keeps owner history, grants, revocations, transfers, and succession records in its durable `authority` store. Leaving an active mesh clears peers and transport credentials while preserving that signed authority. A full local-data reset can clear both.
 
 ## Rusty and learned revocations
 

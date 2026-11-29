@@ -117,3 +117,44 @@ Shared APIs accept a structured trace callback. Stable events:
 | `sync.converged` | Engine has no next frame for the remote device. |
 
 Log device and instance IDs in shortened or hashed form in production UI. Keep full IDs in downloadable diagnostics. Presence should derive from recent successful transport activity. Convergence should derive from sync state and acknowledged heads. These are separate signals.
+
+## Rusty replica clients
+
+The `@meta-uber/mesh-replication/rusty-replica` entry point defines shared Rusty origin, bounded HTTP, opaque encryption and AAD, object hashing, and pinned storage receipts. `uploadRustyObject` verifies the signed receipt against the exact scope, epoch, object, request, and policy. The receipt certifies durable ciphertext storage. The host decides whether an operation is authorized and uses the separate `replica-engine` and `history-archive*` entries for replica and archive workflows.
+
+Hosts own credentials, durable compare-and-swap, lifecycle guards, and product admission. Persist the exact pending ciphertext and request ID before sending. After an uncertain reply, retry from that record. Recheck authority and persist accepted progress before acknowledging it or publishing saved state. The [independent consumer test](../packages/mesh-replication/src/independentReplicaConsumer.test.ts) exercises the public API with a matching policy WASM build.
+
+`@meta-uber/mesh-replication/rusty-principal-grant` registers a current workspace member. Supply membership intent, accepted scope authority, and a local signing capability. The SDK checks authority freshness, hashes tokens, normalizes wire data, verifies signatures, and sends registration requests. The host's `ensureCurrent` guard rejects revoked grants and rechecks current membership at every step.
+
+Retries use the same signed grant. An accepted controller or policy change requires fresh authoritative state. Controller devices approved after scope genesis can sign using certificates from the current verified Identity authority. The accepted scope history still binds the controller's person and public key. See [replacing a storage principal](identity-and-resource-access.md#replacing-a-registered-storage-principal) for optional revocation and retry.
+
+## Blob streaming
+
+`@meta-uber/mesh-blob` exposes `MeshBlobStore.putStream(descriptor, source)` and `getStream(descriptor)`. Both load storage lazily. The `@meta-uber/mesh-blob/stream` entry exports incremental hashing, source helpers, and `preloadBlobStreamStorage()` for warming the implementation before going offline.
+
+Sources and readers use asynchronous byte iterables. Persisted chunks are at most 256 KiB. A write stages an immutable chunk set, verifies the descriptor size and SHA-256 or BLAKE3 digest, then publishes its pointer with an atomic compare-and-swap. A committed pointer takes precedence over legacy byte records, including corrupt records left in place after repair. Full read verification requires draining the iterable. Legacy records still require a bounded whole-record read. Callers that collect bytes during network encryption or transfer still allocate the complete file within the existing maximum.
+
+## Stream limits
+
+| Input | Limit |
+| --- | --- |
+| Pairing header including newline | 4 KiB |
+| Ordinary pairing frame including header | 16 MiB |
+| Raw stream read with no caller limit | 16 MiB |
+| Control, owner-offer page, gossip, and inner Automerge payload | 256 KiB |
+| Automerge JSON and Base64 envelope | 512 KiB |
+| Complete proof frame | 256 KiB |
+
+Pairing readers validate frame kind before retaining payload bytes. Raw readers have a separate API and can request a tighter limit. Blob requests for a 256-KiB attachment chunk cap the wire read at `ceil(256 KiB / 3) * 4 + 4096` bytes and verify the frame length separately.
+
+- **Browser.** One authenticated endpoint shares a 32-MiB reservation across its connections. Up to 32 waiting headers reserve 4 KiB each. At most two active payload reads reserve the remainder. Adapters without split reads use the conservative full-frame reservation and bounded queue. The browser transport requires a matching WASM profile and bounded read API. A stale adapter fails closed.
+- **Native Iroh.** Each peer has separate inbound and outbound budgets across connections and ALPNs. Each direction allows two active frames, for up to 64 MiB of active payloads across both directions at the ordinary frame ceiling. Scratch buffers are bounded. Oversized and timed-out reads reset the affected stream and keep the connection. The registry tracks up to 1,024 live endpoint entries and removes idle entries as new peers connect.
+- **Native queues.** Up to 32 inbound streams per peer can wait without reading payloads. The queue shares the 600-second transfer deadline, cancels on connection close, and resets only an overflowing stream. `NativeNode.request` rejects a third concurrent outbound request. `NativeBrowserConnection.exchange` can wait within its caller-supplied deadline, including stream open.
+- **Logical paging.** One control or owner-offer reassembly can retain up to 24 MiB and 256 pages for 600 seconds. Oversized owner offers require the authenticated `owner-workspace-paging-v1` capability before sending.
+
+Run focused wrapper, blob, and native stream-state tests from the repository root.
+
+```sh
+npm test -- packages/mesh-transport/src/streamReadLimit.test.ts packages/mesh-blob/src/index.test.ts packages/mesh-transport/src/streamReset.test.ts
+cargo test -p meta-mesh-transport-tests --lib stream_state::tests
+```
