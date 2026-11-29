@@ -2,9 +2,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-. "$ROOT/tla-tools-pin.env"
-CACHE_DIR=${XDG_CACHE_HOME:-"$HOME/.cache"}/meta-mesh-tla-causal-admission
-TOOLS_JAR="$CACHE_DIR/tla2tools-$TOOLS_VERSION.jar"
+TOOLS_JAR=$(sh "$ROOT/tla-tools.sh")
 LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/meta-mesh-causal-admission.XXXXXX")
 GRAPH_DIR=${CAUSAL_ADMISSION_GRAPH_DIR:-}
 
@@ -19,7 +17,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 if [ -z "$GRAPH_DIR" ]; then GRAPH_DIR="$LOG_DIR/graph"; fi
-mkdir -p "$CACHE_DIR" "$GRAPH_DIR"
+mkdir -p "$GRAPH_DIR"
 
 find_java() {
   if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
@@ -38,25 +36,6 @@ find_java() {
   exit 1
 }
 
-sha256() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
-  else shasum -a 256 "$1" | awk '{print $1}'
-  fi
-}
-
-if [ ! -f "$TOOLS_JAR" ] || [ "$(sha256 "$TOOLS_JAR")" != "$TOOLS_SHA256" ]; then
-  tmp="$TOOLS_JAR.tmp.$$"
-  trap 'rm -f "$tmp"' EXIT HUP INT TERM
-  curl -fL --retry 3 -H 'Accept: application/octet-stream' -H 'X-GitHub-Api-Version: 2022-11-28' \
-    -o "$tmp" "$TOOLS_ASSET_URL"
-  actual=$(sha256 "$tmp")
-  if [ "$actual" != "$TOOLS_SHA256" ]; then
-    printf 'TLC checksum mismatch: expected %s, got %s\n' "$TOOLS_SHA256" "$actual" >&2
-    exit 1
-  fi
-  mv "$tmp" "$TOOLS_JAR"
-  trap - EXIT HUP INT TERM
-fi
 JAVA=$(find_java)
 
 run_case() {

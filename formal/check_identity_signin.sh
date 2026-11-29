@@ -2,30 +2,9 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-. "$ROOT/tla-tools-pin.env"
-CACHE_DIR=${XDG_CACHE_HOME:-"$HOME/.cache"}/meta-mesh-tla
-TOOLS_JAR="$CACHE_DIR/tla2tools-identity-$TOOLS_RELEASE_ASSET_ID.jar"
+TOOLS_JAR=$(sh "$ROOT/tla-tools.sh")
 LOG_DIR=${1:-$(mktemp -d "${TMPDIR:-/tmp}/meta-mesh-identity-signin.XXXXXX")}
-mkdir -p "$CACHE_DIR" "$LOG_DIR"
-
-sha256() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
-  else shasum -a 256 "$1" | awk '{print $1}'; fi
-}
-
-if [ ! -f "$TOOLS_JAR" ] || [ "$(sha256 "$TOOLS_JAR")" != "$TOOLS_SHA256" ]; then
-  download="$TOOLS_JAR.tmp.$$"
-  trap 'rm -f "$download"' EXIT HUP INT TERM
-  curl -fL --retry 3 -H 'Accept: application/octet-stream' -H 'X-GitHub-Api-Version: 2022-11-28' \
-    -o "$download" "$TOOLS_ASSET_URL"
-  actual=$(sha256 "$download")
-  if [ "$actual" != "$TOOLS_SHA256" ]; then
-    printf 'TLC checksum mismatch: expected %s, got %s\n' "$TOOLS_SHA256" "$actual" >&2
-    exit 1
-  fi
-  mv "$download" "$TOOLS_JAR"
-  trap - EXIT HUP INT TERM
-fi
+mkdir -p "$LOG_DIR"
 
 find_java() {
   if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then

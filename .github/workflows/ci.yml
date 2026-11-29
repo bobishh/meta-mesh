@@ -78,12 +78,13 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: dtolnay/rust-toolchain@stable
-      - name: Verify disposable Cargo workspace copies
-        run: python3 -m unittest formal.test_workspace_copy
+      - name: Verify formal runner fixtures
+        run: python3 -m unittest formal.test_workspace_copy formal.test_tla_tools
       - name: Check TLC graphs against Rust and kill implementation mutants
         run: ./formal/check.sh
         env:
           MATCH_MUTATIONS: skip
+          GH_TOKEN: ${{ github.token }}
 
   verify:
     runs-on: ubuntu-latest

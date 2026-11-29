@@ -14,7 +14,7 @@ The main model checks the finite candidate graph. It includes branches A/B, late
 
 Four mutation runs require their named invariant to fail: one-signature threshold bypass, stale-head replay, conflict-evidence forgetting, and unilateral alternate-identity recovery. The focused runner stores compact logs and can retain a fresh graph with `--graph-dir PATH` or `COOWNERSHIP_GRAPH_DIR=PATH`.
 
-All formal runners use the shared TLC version, immutable release-asset ID and published SHA-256 in `tla-tools-pin.env`. They download `tla2tools.jar` through the GitHub release-asset API and verify its checksum before execution. Historical measurements remain separate from fresh runs against the pinned asset.
+All formal runners use the shared TLC version, immutable release-asset ID and published SHA-256 in `tla-tools-pin.env`. They share a checksum-verified `tla2tools.jar` cache. The downloader uses the GitHub release-asset API and can use the official tagged download if the API is unavailable. Historical measurements remain separate from fresh runs against the pinned asset.
 
 ## Executable conformance
 
