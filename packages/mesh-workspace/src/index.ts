@@ -8,18 +8,21 @@ import {
 } from "@meta-uber/mesh-identity"
 import { meshRustRuntime } from "@meta-uber/mesh-replication/runtime"
 import { WasmIdentityCrypto } from "@meta-uber/mesh-transport/wasm"
+import type { AutomationMembershipGrant } from "./automationGrant"
 import { signWorkspaceRecord, workspaceSignerCertificates, type WorkspaceRecordSigner } from "./signing"
 export type { WorkspaceRecordSigner } from "./signing"
 
 export * from "./coownership"
 export * from "./ownerReconnect"
-export { createAutomationWorkspaceGrant, createStandingAutomationWorkspaceGrant,
-  parseAutomationGrantScope, parseStandingAutomationGrantScope, type AutomationGrantScope,
+export { createAutomationWorkspaceGrant, createAutomationMembershipGrant, createStandingAutomationWorkspaceGrant,
+  parseAutomationGrantScope, parseAutomationMembershipScope, parseStandingAutomationGrantScope,
+  type AutomationGrantScope, type AutomationMembershipGrant, type AutomationMembershipScope,
   type AutomationWorkspaceGrantIntent, type StandingAutomationGrantScope,
   type StandingAutomationWorkspaceGrant } from "./automationGrant"
 export { createDelegatedCertificate } from "@meta-uber/mesh-identity"
 
 export type WorkspaceRole = "owner" | "editor" | "visitor" | "automation"
+export type WorkspaceMemberGrant = WorkspaceGrant | AutomationMembershipGrant
 export type WorkspaceGrant = SignedEnvelope<{
   kind: "workspace-grant"
   version: 1
@@ -162,10 +165,10 @@ export type WorkspaceMemberBundle = {
   signature?: string
   publicKey: string
   certificates: DeviceCertificate[]
-  grant?: WorkspaceGrant
+  grant?: WorkspaceMemberGrant
   ownerPublicKey?: string
   ownerCertificates?: DeviceCertificate[]
-  role?: "owner" | "editor" | "visitor"
+  role?: WorkspaceRole
 }
 
 export type CreatePeerAdvertisementOptions = {
@@ -175,7 +178,7 @@ export type CreatePeerAdvertisementOptions = {
   endpoint: string
   instanceId?: string
   certificates?: DeviceCertificate[]
-  grant?: WorkspaceGrant
+  grant?: WorkspaceMemberGrant
   ownerPublicKey?: string
   ownerCertificates?: DeviceCertificate[]
   issuedAt?: string
@@ -213,7 +216,7 @@ export type VerifiedWorkspaceMember = Omit<
   signerKeyId: string
   signature: string
   devicePublicKey: string
-  role: "owner" | "editor" | "visitor"
+  role: WorkspaceRole
 }
 
 export async function keyId(key: string): Promise<string> {
@@ -260,7 +263,7 @@ export async function createPeerAdvertisement(
   let ep: string
   let certificates: DeviceCertificate[] | undefined
   let signing: WorkspaceRecordSigner | undefined
-  let grant: WorkspaceGrant | undefined
+  let grant: WorkspaceMemberGrant | undefined
   let ownerPublicKey: string | undefined
   let ownerCertificates: DeviceCertificate[] | undefined
   let issuedAt: string | undefined
@@ -423,7 +426,7 @@ export async function verifyWorkspaceMemberBundle(
     workspaceId: options.workspaceId, ownerPersonId, ownerPublicKey,
     ownerCertificates: options.ownerCertificates ?? [], ownerHistory: options.ownerHistory ?? [],
     maxByteLength: options.maxByteLength, allowStaleRoute: options.allowStaleRoute ?? false,
-  }, now) as VerifiedWorkspaceMember & { grant?: WorkspaceGrant | null }
+  }, now) as VerifiedWorkspaceMember & { grant?: WorkspaceMemberGrant | null }
   if (verified.grant === null) delete verified.grant
   return verified
 }
@@ -450,7 +453,7 @@ export async function verifyWorkspaceRevocation(raw: unknown, workspaceId: strin
 }
 
 
-export async function verifyWorkspaceGrant(grant: WorkspaceGrant | undefined, scope: {
+export async function verifyWorkspaceGrant(grant: WorkspaceMemberGrant | undefined, scope: {
   workspaceId: string; personId: string; ownerPersonId: string; ownerPublicKey: string; ownerCertificates: DeviceCertificate[]
 }): Promise<WorkspaceRole> {
   if (!grant) throw new Error("Missing workspace grant for non-owner member")

@@ -327,6 +327,7 @@ fn automation_scope() -> AutomationGrantScope {
         field_ids: vec!["source".into()],
         expires_at: Some(1_900_000_000_000),
         service: None,
+        membership: None,
     }
 }
 

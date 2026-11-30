@@ -373,6 +373,36 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_mesh_peer_uses_standing_membership_and_evicts_revoked_automation() {
+        let (mut handshake, mut snapshot, owner, _) = signed_editor("workspace");
+        let person_id = handshake["peer"]["advertisement"]["payload"]["personId"].as_str().unwrap().to_owned();
+        let grant = sign_json_envelope(&[1; 32], json!({
+            "kind": "workspace-grant", "version": 1, "grantId": "automation",
+            "workspaceId": "workspace", "personId": person_id, "role": "automation", "accessEpoch": 1,
+            "automation": {
+                "version": 2, "boardId": "board", "fieldIds": ["source"],
+                "columns": {"lead": "lead", "interview": "interview", "rejected": "rejected"},
+                "membership": {"version": 1, "definitionId": "intake"},
+            },
+        }), &owner.person_id, DEFAULT_SIGNATURE_DOMAIN).unwrap();
+        handshake["peer"]["grant"] = serde_json::to_value(grant).unwrap();
+        let mut sessions = MeshAuthenticatedSessions::default();
+        assert_eq!(
+            sessions.admit(handshake.clone(), &snapshot, "remote-endpoint", 0).unwrap().role,
+            WorkspaceRole::Automation,
+        );
+
+        let revoke = sign_json_envelope(&[1; 32], json!({
+            "kind": "workspace-revocation", "version": 1, "workspaceId": "workspace",
+            "ownerPersonId": owner.person_id, "personId": person_id, "epoch": 2,
+            "workspaceHeads": ["a".repeat(64)], "revokedAt": "1970-01-01T00:00:00.000Z",
+        }), &owner.person_id, DEFAULT_SIGNATURE_DOMAIN).unwrap();
+        snapshot.revocations.push(serde_json::from_value(serde_json::to_value(revoke).unwrap()).unwrap());
+        assert_eq!(sessions.refresh(&snapshot, 0).unwrap(), ["remote-endpoint"]);
+        assert!(sessions.admit(handshake, &snapshot, "remote-endpoint", 0).is_err());
+    }
+
+    #[test]
     fn signed_editor_is_admitted_only_on_its_signed_transport_endpoint() {
         let (handshake, snapshot, _, device_id) = signed_editor("workspace");
         let admitted = admit_mesh_peer(handshake.clone(), &snapshot, "remote-endpoint", 0).unwrap();

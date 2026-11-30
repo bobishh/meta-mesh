@@ -11,10 +11,14 @@ export type StandingAutomationGrantScope = AutomationBoardScope & {
     issuerKeyId: string
   }
 }
+export type AutomationMembershipScope = AutomationBoardScope & {
+  membership: { version: 1; definitionId: string }
+}
 type ScopedAutomationGrant<Scope> = SignedEnvelope<
   Omit<WorkspaceGrant["payload"], "role" | "automation" | "accessEpoch"> & { role: "automation"; automation: Scope; accessEpoch: number }
 >
 export type StandingAutomationWorkspaceGrant = ScopedAutomationGrant<StandingAutomationGrantScope>
+export type AutomationMembershipGrant = ScopedAutomationGrant<AutomationMembershipScope>
 
 export type AutomationWorkspaceGrantIntent<Scope = AutomationGrantScope> = {
   workspaceId: string
@@ -26,6 +30,7 @@ export type AutomationWorkspaceGrantIntent<Scope = AutomationGrantScope> = {
 }
 
 const boardScopeFields = ["version", "boardId", "columns", "fieldIds"]
+const definitionId = /^[A-Za-z0-9_-]{1,128}$/u
 
 /** Validate the protocol shape; the application chooses the actual board, fields and lifetime. */
 export function parseAutomationGrantScope(value: unknown, now = Date.now()): AutomationGrantScope {
@@ -42,9 +47,19 @@ export function parseStandingAutomationGrantScope(value: unknown): StandingAutom
   const scope = structuredClone(value) as StandingAutomationGrantScope
   if (!exactKeys(scope, [...boardScopeFields, "service"]) || !validBoardScope(scope) ||
       !exactKeys(scope.service, ["version", "definitionId", "issuerKeyId"]) || scope.service.version !== 1 ||
-      typeof scope.service.definitionId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/u.test(scope.service.definitionId) ||
+      typeof scope.service.definitionId !== "string" || !definitionId.test(scope.service.definitionId) ||
       typeof scope.service.issuerKeyId !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(scope.service.issuerKeyId)) {
     throw new TypeError("Invalid standing automation grant scope")
+  }
+  return scope
+}
+
+export function parseAutomationMembershipScope(value: unknown): AutomationMembershipScope {
+  const scope = structuredClone(value) as AutomationMembershipScope
+  if (!exactKeys(scope, [...boardScopeFields, "membership"]) || !validBoardScope(scope) ||
+      !exactKeys(scope.membership, ["version", "definitionId"]) || scope.membership.version !== 1 ||
+      typeof scope.membership.definitionId !== "string" || !definitionId.test(scope.membership.definitionId)) {
+    throw new TypeError("Invalid automation membership scope")
   }
   return scope
 }
@@ -67,7 +82,13 @@ export async function createStandingAutomationWorkspaceGrant(profile: LocalProfi
   return signScopedAutomationGrant(profile, { ...intent, scope: parseStandingAutomationGrantScope(intent.scope) }, signer)
 }
 
-async function signScopedAutomationGrant<Scope extends AutomationGrantScope | StandingAutomationGrantScope>(
+export async function createAutomationMembershipGrant(profile: LocalProfile,
+  intent: AutomationWorkspaceGrantIntent<AutomationMembershipScope>,
+  signer?: WorkspaceRecordSigner): Promise<AutomationMembershipGrant> {
+  return signScopedAutomationGrant(profile, { ...intent, scope: parseAutomationMembershipScope(intent.scope) }, signer)
+}
+
+async function signScopedAutomationGrant<Scope extends AutomationGrantScope | StandingAutomationGrantScope | AutomationMembershipScope>(
   profile: LocalProfile, intent: AutomationWorkspaceGrantIntent<Scope>,
   signer?: WorkspaceRecordSigner): Promise<ScopedAutomationGrant<Scope>> {
   const owner = { ...profile, identity: structuredClone(profile.identity), device: structuredClone(profile.device),

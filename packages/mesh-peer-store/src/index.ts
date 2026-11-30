@@ -12,7 +12,7 @@
  */
 import { meshRustRuntime } from "@meta-uber/mesh-replication/runtime"
 
-export type PeerRole = "owner" | "editor" | "visitor"
+export type PeerRole = "owner" | "editor" | "visitor" | "automation"
 
 export interface PeerTransportInstance {
   instanceId: string
@@ -238,8 +238,8 @@ export function validatePeerRecord(peer: unknown): asserts peer is WorkspacePeer
     throw new Error(`Invalid peer record: transportSecret must be a non-empty string or Uint8Array <= ${MAX_SECRET_LENGTH} bytes`)
   }
 
-  if (r.role !== "owner" && r.role !== "editor" && r.role !== "visitor") {
-    throw new Error("Invalid peer record: role must be 'owner' or 'editor'")
+  if (r.role !== "owner" && r.role !== "editor" && r.role !== "visitor" && r.role !== "automation") {
+    throw new Error("Invalid peer record: unknown workspace role")
   }
 
   if (typeof r.lastSeen !== "string" || Number.isNaN(Date.parse(r.lastSeen))) {

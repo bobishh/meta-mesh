@@ -98,18 +98,25 @@ export async function registerRustyResourcePrincipalGrant(
       !["owner", "editor", "visitor", "automation"].includes(grant.payload.role)) {
     throw new Error("Invalid workspace membership grant for Rusty resource access")
   }
-  const serviceApproval = grant.payload.role === "automation"
+  const automation = grant.payload.role === "automation"
+    ? grant.payload.automation as { service?: { version?: unknown; issuerKeyId?: unknown }; membership?: unknown } | undefined
+    : undefined
+  const serviceApproval = automation?.service !== undefined
+  if (grant.payload.role === "automation" && !serviceApproval && !automation?.membership) {
+    throw new Error("Automation storage requires a standing workspace grant")
+  }
   const serviceId = await publicKeyId(options.servicePublicKey)
   const readOnly = grant.payload.role === "visitor"
+  const scopedCredential = serviceApproval || Boolean(automation?.membership && !options.readToken && !options.writeToken)
   if (serviceApproval && (options.readToken !== undefined || options.writeToken !== undefined)) {
     throw new Error("Service principal approval requires credential access")
   }
-  const readToken = serviceApproval ? "" : validateToken(options.readToken, "read")
+  const readToken = scopedCredential ? "" : validateToken(options.readToken, "read")
   const writeToken = options.writeToken === undefined ? undefined : validateToken(options.writeToken, "write")
   if (readOnly && writeToken !== undefined) {
     throw new Error("Read-only Rusty resource principal must not include a write token")
   }
-  if (!readOnly && !serviceApproval && writeToken === undefined) {
+  if (!readOnly && !scopedCredential && writeToken === undefined) {
     throw new Error("Writable Rusty resource principal requires a write token")
   }
 
@@ -159,10 +166,9 @@ export async function registerRustyResourcePrincipalGrant(
     throw new Error("Workspace membership grant does not match the Rusty principal subject")
   }
   if (serviceApproval) {
-    const approval = member.automation as { service?: { version?: unknown; issuerKeyId?: unknown } } | undefined
     const issuerKey = grant.signerKeyId === identity.personId
       ? identity.publicKey : await authorizeIdentityDataDevice(view, grant.signerKeyId)
-    if (approval?.service?.version !== 1 || approval.service.issuerKeyId !== serviceId ||
+    if (automation?.service?.version !== 1 || automation.service.issuerKeyId !== serviceId ||
         !await verifyEnvelope(grant, issuerKey, "MATCH/1")) {
       throw new Error("Invalid automation service approval for this Rusty issuer")
     }

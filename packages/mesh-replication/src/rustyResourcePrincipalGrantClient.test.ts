@@ -3,7 +3,7 @@ import { createRecoverableIdentity, createIdentityAuthorityView, emptyIdentityPr
   signEnvelope, sha256Base64Url, canonicalizeJson, toBase64Url } from "@meta-uber/mesh-identity"
 import { registerRustyResourcePrincipalGrant } from "./rustyResourcePrincipalGrantClient"
 
-async function fixture(change?: (status: Record<string, unknown>) => void, invalidSignature = false) {
+async function fixture(change?: (status: Record<string, unknown>) => void, invalidSignature = false, automation = false) {
   const owner = (await createRecoverableIdentity("better", "Owner")).profile
   const subject = (await createRecoverableIdentity("better", "Member")).profile
   const service = (await createRecoverableIdentity("better", "Rusty")).profile
@@ -17,7 +17,10 @@ async function fixture(change?: (status: Record<string, unknown>) => void, inval
     creator: { personId: owner.identity.personId, publicKey: owner.identity.publicKey, certificates: [owner.certificate] },
     controlEpoch: 1 }) }
   const workspaceGrant = await signOwner({ kind: "workspace-grant" as const, version: 1 as const,
-    workspaceId: "workspace", personId: subject.identity.personId, role: "visitor" as const, grantId: "new-grant", accessEpoch: 3 })
+    workspaceId: "workspace", personId: subject.identity.personId, role: automation ? "automation" as const : "visitor" as const,
+    grantId: "new-grant", accessEpoch: 3,
+    ...(automation ? { automation: { version: 1, membership: { version: 1, definitionId: "intake" }, boardId: "board",
+      columns: { lead: "lead", interview: "interview", rejected: "rejected" }, fieldIds: ["company"] } } : {}) })
   const mutations: string[] = []
   let puts = 0
   const signRevocation = vi.fn(signOwner)
@@ -54,11 +57,20 @@ async function fixture(change?: (status: Record<string, unknown>) => void, inval
     storageScopeId: "opaque", workspaceId: "workspace", expectedScopeAuthoritySnapshot: snapshot,
     identity: owner.identity, authorityView, deviceId: owner.device.deviceId, devicePublicKey: owner.device.publicKey,
     subjectIdentity: subject.identity, workspaceGrant, readToken: toBase64Url(new Uint8Array(32).fill(7)), fetcher,
+    ...(automation ? { writeToken: toBase64Url(new Uint8Array(32).fill(8)) } : {}),
     validateSnapshot: (value: unknown) => ({ workspaceId: "workspace", controllerPersonId: owner.identity.personId,
       controllerPublicKey: owner.identity.publicKey, controlEpoch: 1, snapshot: value }),
     signAuthorization: signOwner, signRevocation, now: () => 50_000 }
   return { options, mutations, signRevocation, fetcher }
 }
+
+it("Given an ordinary automation membership, when a workspace shares encrypted storage, then register its scoped principal", async () => {
+  const f = await fixture(undefined, false, true)
+  const { principalGrant } = await registerRustyResourcePrincipalGrant(f.options)
+  expect(principalGrant.payload.actions).toEqual(["read", "write"])
+  expect(principalGrant.payload.workspaceGrant).toEqual(f.options.workspaceGrant)
+  expect(f.mutations).toEqual(["revoke", "register"])
+})
 
 it("Given only the new signed membership, when Rusty proves its previous installed principal, then revoke that exact older grant before registration", async () => {
   const f = await fixture()

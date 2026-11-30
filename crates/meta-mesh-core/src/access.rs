@@ -196,7 +196,9 @@ fn resolve_access(
                 WorkspaceRole::Automation
                     if grant
                         .and_then(|grant| grant.payload.automation.as_ref())
-                        .is_none_or(|scope| scope.is_expired_at(now_ms)) =>
+                        .is_none_or(|scope| scope.is_expired_at(now_ms)
+                            || scope.membership.is_some()
+                                && authority.person_id != context.current_owner.person_id) =>
                 {
                     WorkspaceRole::Visitor
                 }
@@ -255,6 +257,7 @@ mod tests {
             field_ids: vec![],
             expires_at: Some(101),
             service: None,
+            membership: None,
         };
         let payload = WorkspaceGrantPayload {
             kind: "workspace-grant".into(),
@@ -372,6 +375,7 @@ mod tests {
                     definition_id: "job-search".into(),
                     issuer_key_id: issuer_key_id.clone(),
                 }),
+                membership: None,
             }),
         };
         let proof = sign_json_envelope(

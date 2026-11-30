@@ -1,6 +1,7 @@
 import { expect, it } from "vitest"
 import { BrowserIdentityStore, signEnvelope, verifyEnvelope } from "@meta-uber/mesh-identity"
-import { createAutomationWorkspaceGrant, createStandingAutomationWorkspaceGrant, parseAutomationGrantScope, parseStandingAutomationGrantScope } from "./automationGrant"
+import { createAutomationMembershipGrant, createAutomationWorkspaceGrant, createStandingAutomationWorkspaceGrant,
+  parseAutomationGrantScope, parseAutomationMembershipScope, parseStandingAutomationGrantScope } from "./automationGrant"
 import { verifyWorkspaceGrant } from "./index"
 
 const scope = () => ({ version: 2 as const, boardId: "board", columns: {
@@ -55,6 +56,23 @@ it("Given explicit standing service permission, when parsing it, then retain its
   expect(() => parseStandingAutomationGrantScope({ ...standing, service: { ...service, issuerKeyId: "" } })).toThrow()
   expect(() => parseAutomationGrantScope(standing, expiresAt - 1)).toThrow()
   expect(() => parseAutomationGrantScope({ ...boardScope, expiresAt }, expiresAt)).toThrow()
+})
+
+it("Given a standing workspace member, when signing its approval, then the grant covers the exact command scope", async () => {
+  const owner = await new BrowserIdentityStore({ storageKey: crypto.randomUUID(), signatureDomain: "MATCH/1" }).bootstrap("Owner")
+  const { expiresAt, ...board } = scope()
+  const membership = { version: 1 as const, definitionId: "job-intake" }
+  const approved = { ...board, membership }
+  expect(parseAutomationMembershipScope(approved)).toEqual(approved)
+  expect(() => parseAutomationMembershipScope({ ...approved, expiresAt })).toThrow()
+  expect(() => parseAutomationMembershipScope({ ...approved, membership: { ...membership, issuerKeyId: "A".repeat(43) } })).toThrow()
+  const intent = { workspaceId: "workspace", personId: "existing-participant", scope: approved, grantId: crypto.randomUUID() }
+  const grant = await createAutomationMembershipGrant(owner, intent)
+  expect(grant).toEqual(await createAutomationMembershipGrant(owner, intent))
+  expect(await verifyEnvelope(grant, owner.device.publicKey)).toBe(true)
+  await expect(verifyWorkspaceGrant(grant, { workspaceId: intent.workspaceId, personId: intent.personId,
+    ownerPersonId: owner.identity.personId, ownerPublicKey: owner.identity.publicKey,
+    ownerCertificates: [owner.certificate] })).resolves.toBe("automation")
 })
 
 it("Given approval of a service, when the owner signs it, then retain one signed grant with the exact executor and issuer", async () => {

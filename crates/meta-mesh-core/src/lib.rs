@@ -79,7 +79,7 @@ pub use authority_flow::{
 };
 pub use authorization::{
     AUTOMATION_SERVICE_CREDENTIAL_DOMAIN, AuthorizedWorkspaceChange, AutomationCredentialBinding, AutomationGrantColumns,
-    AutomationGrantScope, AutomationOperationBinding, AutomationOperationEvidence, AutomationOperationKind,
+    AutomationGrantScope, AutomationMembershipBinding, AutomationOperationBinding, AutomationOperationEvidence, AutomationOperationKind,
     AutomationServiceBinding, AutomationServiceCredential,
     AutomationServiceCredentialPayload, IncomingWorkspaceChangeAuthorization,
     WorkspaceChangeAuthorization, WorkspaceChangeAuthorizationPayload,
