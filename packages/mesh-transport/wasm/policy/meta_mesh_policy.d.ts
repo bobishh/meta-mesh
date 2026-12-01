@@ -434,6 +434,11 @@ export class WasmVerifiedHistoryArchiveCapture {
      * durable transaction; it must not return a promise or plaintext.
      */
     writeEncryptedCatalogue(scope_id: string, key_epoch: number, content_key: Uint8Array, nonce_source: Function, sink: Function, ensure_current: Function): any;
+    /**
+     * Prepare an owner-attested checkpoint backed by the local archive sink.
+     */
+    writePeerHistoryProposal(rebase: WasmVerifiedHistoryRebase, scope_authority_raw: any, sink: Function, guard: Function): any;
+    writePeerHistoryProposalFromParent(rebase: WasmVerifiedHistoryRebase, scope_authority_raw: any, previous: WasmVerifiedHistoryBaselineAttestation, sink: Function, guard: Function): any;
 }
 
 export class WasmVerifiedHistoryArchiveCoverage {
@@ -876,6 +881,8 @@ export interface InitOutput {
     readonly wasmverifiedhistoryarchivecapture_rebase: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly wasmverifiedhistoryarchivecapture_verifyStorageDirectory: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: any, i: any) => [number, number, number];
     readonly wasmverifiedhistoryarchivecapture_writeEncryptedCatalogue: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: any, i: any) => [number, number, number];
+    readonly wasmverifiedhistoryarchivecapture_writePeerHistoryProposal: (a: number, b: number, c: any, d: any, e: any) => [number, number, number];
+    readonly wasmverifiedhistoryarchivecapture_writePeerHistoryProposalFromParent: (a: number, b: number, c: any, d: number, e: any, f: any) => [number, number, number];
     readonly wasmverifiedhistoryarchivestorage_verifyCoverage: (a: number, b: any, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly wasmverifiedhistorybaselineattestation_document: (a: number) => [number, number];
     readonly wasmverifiedhistorybaselineattestation_envelope: (a: number) => [number, number, number];

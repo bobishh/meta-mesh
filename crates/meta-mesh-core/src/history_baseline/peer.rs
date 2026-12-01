@@ -1,5 +1,5 @@
 //! Owner authority admission from an authorized encrypted peer channel.
-//! Public storage receipts remain public evidence; plaintext paths never claim AES correspondence.
+//! Plaintext paths verify signed content, with public storage receipts for encrypted archives.
 use super::{VerifiedReceivedHistoryBaseline, receive::{verify_owner_attested_core, verify_received_receipt}};
 use crate::history_capture::{HistoryArchiveBytesReference, HistoryArchivePlaintextReader, HistoryCapturedChange,
     source::{HistoryArchiveSource, PlaintextSource, BoundedSource, index_record}};
@@ -11,13 +11,14 @@ pub fn verify_received_owner_attested_peer_history_baseline(
     reader.ensure_current()?;
     let received = verify_owner_attested_core(signed_json, baseline_document, trusted_scope_authority, previous)?;
     let payload = &received.envelope().payload;
-    // The service pin is public, retained inside the authenticated Owner envelope.
-    // These signatures attest their exact ciphertext set; this read path does not assert
-    // that the peer's plaintext set corresponds to that ciphertext set.
-    verify_received_receipt(&payload.storage.data_receipt, &payload.storage.authority,
-        &payload.storage.data_receipt.payload.archive_root_id, &payload.storage.data_transition_id)?;
-    verify_received_receipt(&payload.storage.directory_receipt, &payload.storage.authority,
-        &payload.locator_root.root.ciphertext_id, &payload.storage.directory_transition_id)?;
+    if payload.storage.is_some() {
+        let (storage, locator) = payload.storage_binding()?;
+        // The signed storage receipts do not assert this plaintext's correspondence.
+        verify_received_receipt(&storage.data_receipt, &storage.authority,
+            &storage.data_receipt.payload.archive_root_id, &storage.data_transition_id)?;
+        verify_received_receipt(&storage.directory_receipt, &storage.authority,
+            &locator.root.ciphertext_id, &storage.directory_transition_id)?;
+    }
     let mut plaintext = PlaintextSource { reader };
     let mut source = BoundedSource::new(&mut plaintext, 64 * 1024 * 1024, 16_384);
     let catalogue = &payload.archive;

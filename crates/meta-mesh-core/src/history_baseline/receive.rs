@@ -71,9 +71,10 @@ pub fn verify_received_owner_attested_history_baseline(
 ) -> Result<VerifiedReceivedHistoryBaseline, String> {
     let mut received = verify_owner_attested_core(signed_json, baseline_document, trusted_scope_authority, previous)?;
     let payload = &received.envelope.payload;
-    if scope.key_epoch == 0 || payload.storage.key_epoch != scope.key_epoch ||
-        payload.storage.key_digest != history_archive_object_id(&scope.key) ||
-        &payload.storage.authority != pinned_storage || pinned_storage.scope_id != scope.scope_id {
+    let (storage, _) = payload.storage_binding()?;
+    if scope.key_epoch == 0 || storage.key_epoch != scope.key_epoch ||
+        storage.key_digest != history_archive_object_id(&scope.key) ||
+        &storage.authority != pinned_storage || pinned_storage.scope_id != scope.scope_id {
         return Err("Received baseline storage scope is not pinned".into());
     }
     verify_coverage(payload, scope, pinned_storage, reader)?;
@@ -106,6 +107,7 @@ pub(super) fn verify_owner_attested_core(
         .ok_or("Owner-attested baseline lacks current control checkpoint")?;
     let claimed_scope_epoch = payload.scope_control_epoch
         .ok_or("Owner-attested baseline lacks scope control epoch")?;
+    validate_optional_archive_storage(payload)?;
     if payload.kind != "workspace-history-baseline"
         || payload.version != 2
         || payload.required_reader_capability != HISTORY_BASELINE_CAPABILITY
@@ -113,19 +115,12 @@ pub(super) fn verify_owner_attested_core(
         || payload.workspace_id.is_empty()
         || payload.history_epoch == 0
         || payload.control_epoch == 0
-        || payload.storage.key_epoch == 0
-        || !canonical_digest(&payload.storage.key_digest)
         || payload.archive.kind != "workspace-history-catalogue" || payload.archive.version != 1
         || payload.archive.admission_revision != payload.admission_revision
         || payload.archive.authority_revision != payload.authority_revision
         || payload.archive.context.workspace_id != payload.workspace_id
         || payload.archive.context.history_epoch != payload.history_epoch
         || payload.archive.context.index_id != "catalogue"
-        || payload.locator_root.context.workspace_id != payload.workspace_id
-        || payload.locator_root.context.history_epoch != payload.history_epoch
-        || payload.locator_root.context.index_id != "archive-locators"
-        || payload.locator_root.kind != "workspace-history-locator-root" || payload.locator_root.version != 1
-        || payload.storage.data_transition_id == payload.storage.directory_transition_id
         || payload.archive.change_count > 1_048_576
         || payload.archive.change_count != payload.archive.admitted_count
             .checked_add(payload.archive.pending_count)
@@ -218,6 +213,27 @@ pub(super) fn verify_owner_attested_core(
 }
 
 
+fn validate_optional_archive_storage(payload: &HistoryBaselinePayload) -> Result<(), String> {
+    if payload.storage.is_none() && payload.locator_root.is_none() {
+        return Ok(());
+    }
+    let (storage, locator) = payload.storage_binding()?;
+    if storage.key_epoch == 0 || !canonical_digest(&storage.key_digest) ||
+        !valid_locator(payload, locator) ||
+        storage.data_transition_id == storage.directory_transition_id {
+        return Err("Invalid encrypted history archive context".into());
+    }
+    Ok(())
+}
+
+fn valid_locator(payload: &HistoryBaselinePayload, locator: &crate::history_locator::HistoryArchiveLocatorRoot) -> bool {
+    locator.context.workspace_id == payload.workspace_id
+        && locator.context.history_epoch == payload.history_epoch
+        && locator.context.index_id == "archive-locators"
+        && locator.kind == "workspace-history-locator-root"
+        && locator.version == 1
+}
+
 impl VerifiedReceivedHistoryBaseline {
     pub fn envelope(&self) -> &HistoryBaselineEnvelope { &self.envelope }
     pub fn original_json(&self) -> &[u8] { &self.original_json }
@@ -225,7 +241,11 @@ impl VerifiedReceivedHistoryBaseline {
     pub fn control_json(&self) -> &[u8] { &self.control_json }
     pub fn owner(&self) -> &WorkspaceAuthority { &self.owner }
     pub fn storage_verification(&self) -> &'static str {
-        if self.encrypted_correspondence { "encrypted-correspondence" } else { "public-receipts-only" }
+        if self.encrypted_correspondence {
+            "encrypted-correspondence"
+        } else {
+            "peer-plaintext"
+        }
     }
 
     /// Admit a bounded active tail against this opaque, Native-verified basis.
@@ -308,11 +328,12 @@ pub fn verify_received_history_baseline(
     )?;
     let payload = &envelope.payload;
     validate_payload_basics(payload, scope, pinned_storage)?;
+    let (storage, locator) = payload.storage_binding()?;
 
     // The archive roots are untrusted until the recovered control chain verifies
     // the signer. Local scope/key bounds and guarded reads constrain this lookup.
-    let control_bytes = read_history_archive_control(scope, &payload.archive, &payload.locator_root, reader)?;
-    let source_document = read_history_archive_source_document(scope, &payload.archive, &payload.locator_root, reader)?;
+    let control_bytes = read_history_archive_control(scope, &payload.archive, locator, reader)?;
+    let source_document = read_history_archive_source_document(scope, &payload.archive, locator, reader)?;
     let control: ArchivedControl = serde_json::from_slice(&control_bytes)
         .map_err(|_| "Invalid archived workspace control schema")?;
     let snapshot = WorkspaceWriteAuthorizationSnapshot {
@@ -341,7 +362,7 @@ pub fn verify_received_history_baseline(
     let owner = context.current_owner.clone();
     let control_epoch = control_epoch(&snapshot);
     if snapshot.workspace_id != payload.workspace_id
-        || authority != payload.storage.authority
+        || authority != storage.authority
         || authority_revision != payload.authority_revision
         || control_epoch != payload.control_epoch
         || owner.person_id != payload.person_id
@@ -387,6 +408,7 @@ fn validate_payload_basics(
     scope: &HistoryArchiveEncryptionScope,
     pinned_storage: &HistoryArchiveCoverageAuthority,
 ) -> Result<(), String> {
+    let (storage, locator) = payload.storage_binding()?;
     if payload.kind != "workspace-history-baseline"
         || payload.version != 1
         || payload.workspace_id.is_empty()
@@ -396,9 +418,9 @@ fn validate_payload_basics(
         || payload.required_writer_capability != HISTORY_BASELINE_LEGACY_CAPABILITY
         || payload.scope_authority.is_some() || payload.scope_control_epoch.is_some()
         || payload.current_control.is_some()
-        || payload.storage.key_epoch != scope.key_epoch
-        || payload.storage.key_digest != history_archive_object_id(&scope.key)
-        || &payload.storage.authority != pinned_storage
+        || storage.key_epoch != scope.key_epoch
+        || storage.key_digest != history_archive_object_id(&scope.key)
+        || &storage.authority != pinned_storage
         || payload.archive.kind != "workspace-history-catalogue"
         || payload.archive.version != 1
         || payload.archive.context.workspace_id != payload.workspace_id
@@ -413,12 +435,8 @@ fn validate_payload_basics(
                 .ok_or("Archive classification count overflow")?
         || !matches!(payload.admission_policy.as_str(),
             "mesh-causal-admission@1" | "mesh-causal-admission@2" | "mesh-causal-admission@3" | "mesh-causal-admission@4")
-        || payload.locator_root.kind != "workspace-history-locator-root"
-        || payload.locator_root.version != 1
-        || payload.locator_root.context.workspace_id != payload.workspace_id
-        || payload.locator_root.context.history_epoch != payload.history_epoch
-        || payload.locator_root.context.index_id != "archive-locators"
-        || payload.storage.data_transition_id == payload.storage.directory_transition_id
+        || !valid_locator(payload, locator)
+        || storage.data_transition_id == storage.directory_transition_id
     {
         return Err("Invalid received history baseline context or capability".into());
     }
@@ -516,6 +534,7 @@ fn verify_coverage(
     authority: &HistoryArchiveCoverageAuthority,
     reader: &mut impl HistoryArchiveEncryptedReader,
 ) -> Result<(), String> {
+    let (storage, locator) = payload.storage_binding()?;
     let root_binding = HistoryArchiveObjectBinding {
         context: payload.archive.context.clone(),
         object_kind: "page".into(),
@@ -524,22 +543,22 @@ fn verify_coverage(
     };
     let catalogue_ciphertext = resolve_history_archive_ciphertext_id(
         scope,
-        &payload.locator_root,
+        locator,
         &root_binding,
         &payload.archive.root.object_id,
         reader,
     )?;
     verify_received_receipt(
-        &payload.storage.data_receipt,
+        &storage.data_receipt,
         authority,
         &catalogue_ciphertext,
-        &payload.storage.data_transition_id,
+        &storage.data_transition_id,
     )?;
     verify_received_receipt(
-        &payload.storage.directory_receipt,
+        &storage.directory_receipt,
         authority,
-        &payload.locator_root.root.ciphertext_id,
-        &payload.storage.directory_transition_id,
+        &locator.root.ciphertext_id,
+        &storage.directory_transition_id,
     )?;
     Ok(())
 }

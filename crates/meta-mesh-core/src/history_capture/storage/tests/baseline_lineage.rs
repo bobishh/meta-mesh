@@ -593,7 +593,17 @@ fn given_authorized_peer_plaintext_proofs_when_verifying_owner_basis_then_requir
     let received = crate::history_baseline::verify_received_owner_attested_peer_history_baseline(&signed, rebase.document(), &trusted,
         None, &mut plain).unwrap();
     assert_eq!(received.document(), rebase.document());
-    assert_eq!(received.storage_verification(), "public-receipts-only");
+    assert_eq!(received.storage_verification(), "peer-plaintext");
+
+    let local_proposal = capture.propose_peer_history_baseline(&rebase, HistoryBaselineParent::Initial,
+        &trusted, &mut Objects::default()).unwrap();
+    let local_signed = super::baseline::sign_payload(serde_json::to_value(local_proposal.payload()).unwrap(),
+        &[152;32], &local_proposal.payload().device_id, HISTORY_BASELINE_DOMAIN);
+    let local_received = crate::history_baseline::verify_received_owner_attested_peer_history_baseline(
+        &local_signed, rebase.document(), &trusted, None, &mut plain).unwrap();
+    assert_eq!(local_received.storage_verification(), "peer-plaintext");
+    assert!(crate::history_baseline::verify_received_owner_attested_history_baseline(
+        &local_signed, rebase.document(), &scope, coverage.authority(), &trusted, None, &mut reader).is_err());
     let source_head = &proposal.payload().source_heads[0];
     let head_record_id = fixture["objects"].as_array().unwrap().iter().find_map(|object| {
         let bytes = URL_SAFE_NO_PAD.decode(object["bytes"].as_str()?).ok()?;
@@ -602,6 +612,8 @@ fn given_authorized_peer_plaintext_proofs_when_verifying_owner_basis_then_requir
     }).unwrap();
     let original_head = plain.0.remove(&head_record_id).unwrap();
     assert!(crate::history_baseline::verify_received_owner_attested_peer_history_baseline(&signed, rebase.document(), &trusted,
+        None, &mut plain).is_err());
+    assert!(crate::history_baseline::verify_received_owner_attested_peer_history_baseline(&local_signed, rebase.document(), &trusted,
         None, &mut plain).is_err());
     plain.0.insert(head_record_id, original_head);
     let mut changed = rebase.document().to_vec();

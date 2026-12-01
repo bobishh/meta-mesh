@@ -9,10 +9,11 @@ use automerge::AutoCommit;
 pub fn verify_archived_snapshot(basis: &VerifiedReceivedHistoryBaseline, scope: &HistoryArchiveEncryptionScope,
     document: &[u8], reader: &mut impl HistoryArchiveEncryptedReader) -> Result<(), String> {
     let payload = &basis.envelope().payload;
-    if scope.scope_id != payload.storage.authority.scope_id || scope.key_epoch != payload.storage.key_epoch {
+    let (storage, locator_root) = payload.storage_binding()?;
+    if scope.scope_id != storage.authority.scope_id || scope.key_epoch != storage.key_epoch {
         return Err("Historical snapshot differs from its verified archive scope".into());
     }
-    verify_source(basis, document, &mut EncryptedSource { reader, scope, locator_root: &payload.locator_root })
+    verify_source(basis, document, &mut EncryptedSource { reader, scope, locator_root })
 }
 
 fn verify_source(basis: &VerifiedReceivedHistoryBaseline, document: &[u8], reader: &mut impl HistoryArchiveSource) -> Result<(), String> {

@@ -4330,6 +4330,39 @@ export class WasmVerifiedHistoryArchiveCapture {
         }
         return takeFromExternrefTable0(ret[0]);
     }
+    /**
+     * Prepare an owner-attested checkpoint backed by the local archive sink.
+     * @param {WasmVerifiedHistoryRebase} rebase
+     * @param {any} scope_authority_raw
+     * @param {Function} sink
+     * @param {Function} guard
+     * @returns {any}
+     */
+    writePeerHistoryProposal(rebase, scope_authority_raw, sink, guard) {
+        _assertClass(rebase, WasmVerifiedHistoryRebase);
+        const ret = wasm.wasmverifiedhistoryarchivecapture_writePeerHistoryProposal(this.__wbg_ptr, rebase.__wbg_ptr, scope_authority_raw, sink, guard);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @param {WasmVerifiedHistoryRebase} rebase
+     * @param {any} scope_authority_raw
+     * @param {WasmVerifiedHistoryBaselineAttestation} previous
+     * @param {Function} sink
+     * @param {Function} guard
+     * @returns {any}
+     */
+    writePeerHistoryProposalFromParent(rebase, scope_authority_raw, previous, sink, guard) {
+        _assertClass(rebase, WasmVerifiedHistoryRebase);
+        _assertClass(previous, WasmVerifiedHistoryBaselineAttestation);
+        const ret = wasm.wasmverifiedhistoryarchivecapture_writePeerHistoryProposalFromParent(this.__wbg_ptr, rebase.__wbg_ptr, scope_authority_raw, previous.__wbg_ptr, sink, guard);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
 }
 if (Symbol.dispose) WasmVerifiedHistoryArchiveCapture.prototype[Symbol.dispose] = WasmVerifiedHistoryArchiveCapture.prototype.free;
 
@@ -5202,6 +5235,10 @@ function __wbg_get_imports() {
         }, arguments); },
         __wbg_call_86e39d65afc3d9db: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
             const ret = arg0.call(arg1, arg2, arg3, arg4);
+            return ret;
+        }, arguments); },
+        __wbg_call_bb28efe6b2f55b86: function() { return handleError(function (arg0, arg1, arg2, arg3) {
+            const ret = arg0.call(arg1, arg2, arg3);
             return ret;
         }, arguments); },
         __wbg_done_9158f7cc8751ba32: function(arg0) {

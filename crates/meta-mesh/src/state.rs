@@ -165,6 +165,34 @@ impl meta_mesh_core::history_capture::HistoryArchiveWriter for WasmEncryptedHist
     }
 }
 
+struct WasmPeerHistoryArchiveWriter {
+    sink: Function,
+    guard: Function,
+    bytes: usize,
+    objects: usize,
+}
+
+impl meta_mesh_core::history_capture::HistoryArchiveWriter for WasmPeerHistoryArchiveWriter {
+    fn write(
+        &mut self,
+        object_id: &str,
+        bytes: &[u8],
+        _binding: &meta_mesh_core::history_capture::HistoryArchiveObjectBinding,
+    ) -> Result<(), String> {
+        let current = self.guard.call0(&JsValue::NULL).map_err(|_| "History archive writer authority changed")?;
+        if !current.is_undefined() { return Err("History archive writer guard must return no value".into()); }
+        self.bytes = self.bytes.checked_add(bytes.len()).ok_or("History archive size overflow")?;
+        self.objects = self.objects.checked_add(1).ok_or("History archive object count overflow")?;
+        if self.bytes > MAX_WASM_HISTORY_CAPTURE_BYTES || self.objects > 1_048_576 {
+            return Err("History archive exceeds the bounded Native sink limit".into());
+        }
+        let result = self.sink.call2(&JsValue::NULL, &JsValue::from_str(object_id), &js_sys::Uint8Array::from(bytes))
+            .map_err(|_| "History archive sink rejected object")?;
+        if !result.is_undefined() { return Err("History archive sink must accept writes synchronously".into()); }
+        Ok(())
+    }
+}
+
 #[wasm_bindgen]
 impl WasmVerifiedReceivedHistoryBaseline {
     #[wasm_bindgen(js_name = originalJson)]
@@ -306,6 +334,30 @@ impl WasmVerifiedHistoryArchiveCapture {
         Ok(WasmVerifiedHistoryRebase { inner: rebase })
     }
 
+    /// Prepare an owner-attested checkpoint backed by the local archive sink.
+    #[wasm_bindgen(js_name = writePeerHistoryProposal)]
+    pub fn write_peer_history_proposal(
+        &self,
+        rebase: &WasmVerifiedHistoryRebase,
+        scope_authority_raw: JsValue,
+        sink: Function,
+        guard: Function,
+    ) -> Result<JsValue, JsValue> {
+        write_peer_history_proposal(self, rebase, scope_authority_raw, None, sink, guard)
+    }
+
+    #[wasm_bindgen(js_name = writePeerHistoryProposalFromParent)]
+    pub fn write_peer_history_proposal_from_parent(
+        &self,
+        rebase: &WasmVerifiedHistoryRebase,
+        scope_authority_raw: JsValue,
+        previous: &WasmVerifiedHistoryBaselineAttestation,
+        sink: Function,
+        guard: Function,
+    ) -> Result<JsValue, JsValue> {
+        write_peer_history_proposal(self, rebase, scope_authority_raw, Some(previous), sink, guard)
+    }
+
     /// Independently derive the catalogue again and verify every encrypted
     /// data/directory locator against the supplied ciphertext objects.
     #[wasm_bindgen(js_name = verifyStorageDirectory)]
@@ -353,6 +405,17 @@ impl WasmVerifiedHistoryArchiveCapture {
         previous: &WasmVerifiedHistoryBaselineAttestation, signed_json: &[u8], current_source_raw: JsValue) -> Result<WasmVerifiedHistoryBaselineAttestation, JsValue> {
         history_owner_confirm(self, rebase, coverage, scope_authority_raw, Some(previous), signed_json, current_source_raw)
     }
+}
+
+fn write_peer_history_proposal(capture: &WasmVerifiedHistoryArchiveCapture, rebase: &WasmVerifiedHistoryRebase,
+    scope_authority_raw: JsValue, previous: Option<&WasmVerifiedHistoryBaselineAttestation>,
+    sink: Function, guard: Function) -> Result<JsValue, JsValue> {
+    let scope = strict_protocol_value(scope_authority_raw)?;
+    let parent = previous.map_or(meta_mesh_core::history_baseline::HistoryBaselineParent::Initial,
+        |value| meta_mesh_core::history_baseline::HistoryBaselineParent::Previous(&value.inner));
+    let mut writer = WasmPeerHistoryArchiveWriter { sink, guard, bytes: 0, objects: 0 };
+    let proposal = capture.inner.propose_peer_history_baseline(&rebase.inner, parent, &scope, &mut writer).map_err(js_error)?;
+    to_value(proposal.payload())
 }
 
 fn history_owner_proposal(capture: &WasmVerifiedHistoryArchiveCapture, rebase: &WasmVerifiedHistoryRebase,

@@ -13,8 +13,38 @@ pub(super) fn prepare_owner_attested<'a>(
     parent: HistoryBaselineParent<'_>,
     scope_authority: &crate::ScopeAuthoritySnapshot,
 ) -> Result<HistoryBaselineProposal<'a>, String> {
+    let mut proposal = prepare(basis, parent)?;
+    attest_owner(&mut proposal, scope_authority)?;
+    Ok(proposal)
+}
+
+pub(super) fn prepare_peer<'a>(
+    capture: &'a VerifiedHistoryArchiveCapture,
+    rebase: &'a VerifiedHistoryRebase,
+    parent: HistoryBaselineParent<'_>,
+    scope_authority: &crate::ScopeAuthoritySnapshot,
+    writer: &mut impl HistoryArchiveWriter,
+) -> Result<HistoryBaselineProposal<'a>, String> {
+    let preparation = capture.preparation();
+    if rebase.admission_revision() != preparation.admission_revision()
+        || rebase.authority_revision() != preparation.authority_digest()
+        || rebase.history_epoch() != capture.history_epoch()
+        || rebase.signer() != preparation.signer()
+    {
+        return Err("Native basis and archive do not share exact source and preparation".into());
+    }
+    let archive = capture.write_catalogue(writer)?;
+    let mut proposal = prepare_payload(capture, rebase, parent, archive)?;
+    attest_owner(&mut proposal, scope_authority)?;
+    Ok(proposal)
+}
+
+fn attest_owner(
+    proposal: &mut HistoryBaselineProposal<'_>,
+    scope_authority: &crate::ScopeAuthoritySnapshot,
+) -> Result<(), String> {
     let validated = crate::validate_scope_authority(scope_authority)?;
-    let preparation = basis.capture().preparation();
+    let preparation = proposal.capture.preparation();
     let owner = preparation.owner();
     if validated.scope_id != preparation.source().snapshot.workspace_id
         || validated.controller.person_id != owner.person_id
@@ -22,7 +52,6 @@ pub(super) fn prepare_owner_attested<'a>(
     {
         return Err("Current scope controller does not match the prepared workspace Owner".into());
     }
-    let mut proposal = prepare(basis, parent)?;
     proposal.payload.version = 2;
     proposal.payload.required_reader_capability = HISTORY_BASELINE_CAPABILITY.into();
     proposal.payload.required_writer_capability = HISTORY_BASELINE_CAPABILITY.into();
@@ -41,7 +70,7 @@ pub(super) fn prepare_owner_attested<'a>(
     {
         return Err("Owner-attested history baseline exceeds preparation limit".into());
     }
-    Ok(proposal)
+    Ok(())
 }
 
 fn refresh_baseline_id(payload: &mut HistoryBaselinePayload) -> Result<(), String> {
@@ -57,7 +86,40 @@ pub(super) fn prepare<'a>(
     basis: &'a VerifiedHistoryBasisArchive<'a>,
     parent: HistoryBaselineParent<'_>,
 ) -> Result<HistoryBaselineProposal<'a>, String> {
-    let preparation = basis.capture().preparation();
+    let coverage = basis.coverage();
+    let mut proposal = prepare_payload(basis.capture(), basis.rebase(), parent, coverage.catalogue().clone())?;
+    proposal.payload.locator_root = Some(coverage.locator_root().clone());
+    proposal.payload.storage = Some(HistoryBaselineStorage {
+        authority: coverage.authority().clone(),
+        key_epoch: coverage.key_epoch(),
+        key_digest: coverage.key_digest().into(),
+        data_transition_id: coverage.data_transition_id().into(),
+        directory_transition_id: coverage.directory_transition_id().into(),
+        data_receipt: coverage.data_receipt().clone(),
+        directory_receipt: coverage.directory_receipt().clone(),
+    });
+    refresh_baseline_id(&mut proposal.payload)?;
+    let envelope_bound = HistoryBaselineEnvelope {
+        signer_key_id: proposal.payload.device_id.clone(),
+        payload: proposal.payload.clone(),
+        signature: "A".repeat(86),
+    };
+    if serde_json::to_vec(&envelope_bound)
+        .map_err(|_| "Invalid baseline payload encoding")?
+        .len() > MAX_HISTORY_BASELINE_BYTES
+    {
+        return Err("History baseline envelope exceeds preparation limit".into());
+    }
+    Ok(proposal)
+}
+
+fn prepare_payload<'a>(
+    capture: &'a VerifiedHistoryArchiveCapture,
+    rebase: &'a VerifiedHistoryRebase,
+    parent: HistoryBaselineParent<'_>,
+    archive: HistoryArchiveCatalogue,
+) -> Result<HistoryBaselineProposal<'a>, String> {
+    let preparation = capture.preparation();
     let source = &preparation.source().snapshot;
     let control_epoch = source
         .ownership_transfers
@@ -75,7 +137,6 @@ pub(super) fn prepare<'a>(
     if control_epoch == 0 || control_epoch > MAX_HISTORY_ARCHIVE_INTEGER {
         return Err("Invalid history baseline control epoch".into());
     }
-    let rebase = basis.rebase();
     let previous_baseline_id = match parent {
         HistoryBaselineParent::Initial => {
             if rebase.history_epoch() != 1 {
@@ -114,8 +175,7 @@ pub(super) fn prepare<'a>(
     {
         return Err("History baseline frontier exceeds preparation limit".into());
     }
-    let coverage = basis.coverage();
-    let mut payload = HistoryBaselinePayload {
+    let payload = HistoryBaselinePayload {
         kind: "workspace-history-baseline".into(),
         version: 1,
         workspace_id: source.workspace_id.clone(),
@@ -135,42 +195,16 @@ pub(super) fn prepare<'a>(
         state_digest: rebase.state_digest().into(),
         document_digest: rebase.document_digest().into(),
         genesis_hash: rebase.genesis_hash().into(),
-        archive: coverage.catalogue().clone(),
-        locator_root: coverage.locator_root().clone(),
-        storage: HistoryBaselineStorage {
-            authority: coverage.authority().clone(),
-            key_epoch: coverage.key_epoch(),
-            key_digest: coverage.key_digest().into(),
-            data_transition_id: coverage.data_transition_id().into(),
-            directory_transition_id: coverage.directory_transition_id().into(),
-            data_receipt: coverage.data_receipt().clone(),
-            directory_receipt: coverage.directory_receipt().clone(),
-        },
+        archive,
+        locator_root: None,
+        storage: None,
         required_reader_capability: HISTORY_BASELINE_LEGACY_CAPABILITY.into(),
         required_writer_capability: HISTORY_BASELINE_LEGACY_CAPABILITY.into(),
         scope_authority: None,
         scope_control_epoch: None,
         current_control: None,
     };
-    payload.version = 1;
-    let mut unsigned =
-        serde_json::to_value(&payload).map_err(|_| "Invalid baseline payload encoding")?;
-    unsigned.as_object_mut().unwrap().remove("baselineId");
-    payload.baseline_id =
-        history_archive_object_id(crate::canonicalize_json(&unsigned)?.as_bytes());
-    let envelope_bound = HistoryBaselineEnvelope {
-        signer_key_id: payload.device_id.clone(),
-        payload: payload.clone(),
-        signature: "A".repeat(86),
-    };
-    if serde_json::to_vec(&envelope_bound)
-        .map_err(|_| "Invalid baseline payload encoding")?
-        .len()
-        > MAX_HISTORY_BASELINE_BYTES
-    {
-        return Err("History baseline envelope exceeds preparation limit".into());
-    }
-    Ok(HistoryBaselineProposal { basis, payload })
+    Ok(HistoryBaselineProposal { capture, rebase, payload })
 }
 
 // These values are derived from verified typed snapshots, never arbitrary host JSON.

@@ -51,10 +51,11 @@ fn entries(context: &HistoryArchiveTreeContext, root: &HistoryArchiveIndexRoot, 
 pub fn read_archived_entity_version(basis: &VerifiedReceivedHistoryBaseline, scope: &HistoryArchiveEncryptionScope,
     entity_id: &str, hash: &str, reader: &mut impl HistoryArchiveEncryptedReader) -> Result<VerifiedArchivedEntityVersion, String> {
     let payload = &basis.envelope().payload;
-    if scope.scope_id != payload.storage.authority.scope_id || scope.key_epoch != payload.storage.key_epoch {
+    let (storage, locator_root) = payload.storage_binding()?;
+    if scope.scope_id != storage.authority.scope_id || scope.key_epoch != storage.key_epoch {
         return Err("Selected history version differs from its verified scope".into());
     }
-    read_from_source(basis, entity_id, hash, &mut EncryptedSource { reader, scope, locator_root: &payload.locator_root })
+    read_from_source(basis, entity_id, hash, &mut EncryptedSource { reader, scope, locator_root })
 }
 pub fn read_archived_peer_entity_version(basis: &VerifiedReceivedHistoryBaseline, entity_id: &str, hash: &str,
     reader: &mut impl super::HistoryArchivePlaintextReader) -> Result<VerifiedArchivedEntityVersion, String> {

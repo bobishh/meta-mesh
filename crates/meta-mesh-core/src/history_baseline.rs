@@ -4,7 +4,8 @@ use crate::{
     causal_admission::CausalAdmissionInput,
     history_archive_coverage::{HistoryArchiveAggregateReceipt, HistoryArchiveCoverageAuthority},
     history_basis::VerifiedHistoryBasisArchive,
-    history_capture::HistoryArchiveCatalogue,
+    history_capture::{HistoryArchiveCatalogue, HistoryArchiveWriter, VerifiedHistoryArchiveCapture},
+    history_rebase::VerifiedHistoryRebase,
     history_locator::HistoryArchiveLocatorRoot,
 };
 use serde::{Deserialize, Serialize};
@@ -61,8 +62,10 @@ pub struct HistoryBaselinePayload {
     pub document_digest: String,
     pub genesis_hash: String,
     pub archive: HistoryArchiveCatalogue,
-    pub locator_root: HistoryArchiveLocatorRoot,
-    pub storage: HistoryBaselineStorage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locator_root: Option<HistoryArchiveLocatorRoot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<HistoryBaselineStorage>,
     pub required_reader_capability: String,
     pub required_writer_capability: String,
     /// Present only in the bounded current-owner attestation format. Receiver
@@ -75,6 +78,13 @@ pub struct HistoryBaselinePayload {
     /// the attestation does not claim to replay their historical admission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_control: Option<serde_json::Value>,
+}
+
+impl HistoryBaselinePayload {
+    pub fn storage_binding(&self) -> Result<(&HistoryBaselineStorage, &HistoryArchiveLocatorRoot), String> {
+        self.storage.as_ref().zip(self.locator_root.as_ref())
+            .ok_or_else(|| "History baseline has no encrypted storage binding".into())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,7 +123,8 @@ pub enum HistoryBaselineParent<'a> {
     Previous(&'a VerifiedHistoryBaselineAttestation),
 }
 pub struct HistoryBaselineProposal<'a> {
-    basis: &'a VerifiedHistoryBasisArchive<'a>,
+    capture: &'a VerifiedHistoryArchiveCapture,
+    rebase: &'a VerifiedHistoryRebase,
     payload: HistoryBaselinePayload,
 }
 impl<'a> VerifiedHistoryBasisArchive<'a> {
@@ -135,6 +146,20 @@ impl<'a> VerifiedHistoryBasisArchive<'a> {
         proposal::prepare_owner_attested(self, parent, scope_authority)
     }
 }
+impl VerifiedHistoryArchiveCapture {
+    /// Build a checkpoint over original archive objects written to a local sink.
+    /// The caller commits those writes before making the signed basis active.
+    pub fn propose_peer_history_baseline<'a>(
+        &'a self,
+        rebase: &'a VerifiedHistoryRebase,
+        parent: HistoryBaselineParent<'_>,
+        scope_authority: &crate::ScopeAuthoritySnapshot,
+        writer: &mut impl HistoryArchiveWriter,
+    ) -> Result<HistoryBaselineProposal<'a>, String> {
+        proposal::prepare_peer(self, rebase, parent, scope_authority, writer)
+    }
+}
+
 impl HistoryBaselineProposal<'_> {
     pub fn payload(&self) -> &HistoryBaselinePayload {
         &self.payload

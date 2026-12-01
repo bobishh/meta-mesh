@@ -10,7 +10,7 @@ pub(super) fn confirm(
     signed_json: &[u8],
     current: &CausalAdmissionInput,
 ) -> Result<VerifiedHistoryBaselineAttestation, String> {
-    let maximum = if proposal.payload.version == 2 {
+    let maximum = if proposal.payload.version != 1 {
         MAX_ATTESTED_HISTORY_BASELINE_BYTES
     } else {
         MAX_HISTORY_BASELINE_BYTES
@@ -18,7 +18,7 @@ pub(super) fn confirm(
     if signed_json.len() > maximum {
         return Err("History baseline envelope exceeds size limit".into());
     }
-    proposal.basis.assert_source_current(current)?;
+    proposal.capture.preparation().assert_source_current(current)?;
     let envelope: HistoryBaselineEnvelope = serde_json::from_slice(signed_json)
         .map_err(|_| "Invalid history baseline envelope schema")?;
     verify_exact_history_json(
@@ -34,7 +34,7 @@ pub(super) fn confirm(
     if signature.len() != 64 || URL_SAFE_NO_PAD.encode(&signature) != envelope.signature {
         return Err("Invalid history baseline signature encoding".into());
     }
-    let preparation = proposal.basis.capture().preparation();
+    let preparation = proposal.capture.preparation();
     let owner = preparation.owner();
     crate::verify_device_signed_envelope(
         &PublicIdentity {
@@ -54,7 +54,7 @@ pub(super) fn confirm(
     Ok(VerifiedHistoryBaselineAttestation {
         envelope,
         original_json: signed_json.to_vec(),
-        document: proposal.basis.rebase().document().to_vec(),
+        document: proposal.rebase.document().to_vec(),
         owner: owner.clone(),
         control: history_control_value(&preparation.source().snapshot)?,
     })

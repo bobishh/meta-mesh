@@ -317,6 +317,8 @@ export const wasmverifiedhistoryarchivecapture_ownerAttestedProposalFromParent: 
 export const wasmverifiedhistoryarchivecapture_rebase: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const wasmverifiedhistoryarchivecapture_verifyStorageDirectory: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: any, i: any) => [number, number, number];
 export const wasmverifiedhistoryarchivecapture_writeEncryptedCatalogue: (a: number, b: number, c: number, d: number, e: number, f: number, g: any, h: any, i: any) => [number, number, number];
+export const wasmverifiedhistoryarchivecapture_writePeerHistoryProposal: (a: number, b: number, c: any, d: any, e: any) => [number, number, number];
+export const wasmverifiedhistoryarchivecapture_writePeerHistoryProposalFromParent: (a: number, b: number, c: any, d: number, e: any, f: any) => [number, number, number];
 export const wasmverifiedhistoryarchivestorage_verifyCoverage: (a: number, b: any, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
 export const wasmverifiedhistorybaselineattestation_document: (a: number) => [number, number];
 export const wasmverifiedhistorybaselineattestation_envelope: (a: number) => [number, number, number];
