@@ -10,12 +10,18 @@ from copy_workspace import copy_workspace
 
 
 ROOT = Path(__file__).resolve().parent.parent
+EDITOR_GRANT_BINDING = '''    metadata.authority_grant_hash.as_deref() == Some(grant_hash.as_str())
+        && metadata.person_id.as_deref() == Some(record.signed.payload.person_id.as_str())
+        && metadata.device_id.as_deref() == Some(record.signed.payload.device_id.as_str())
+}
+
+fn automation_provenance_matches('''
 MUTATIONS = [
     (
         "regrant-rebind",
         "crates/meta-mesh-core/src/causal_admission.rs",
-        "metadata.authority_grant_hash.as_deref() == Some(grant_hash.as_str())",
-        "true",
+        EDITOR_GRANT_BINDING,
+        EDITOR_GRANT_BINDING.replace("metadata.authority_grant_hash.as_deref() == Some(grant_hash.as_str())", "true"),
         "--lib",
         None,
         "regrant_cannot_rebind_existing_editor_change_hash",
