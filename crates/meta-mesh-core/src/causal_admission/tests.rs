@@ -16,7 +16,7 @@ use crate::{
     public_key_from_seed, public_key_id, sign_device_certificate, sign_json_envelope,
 };
 use automerge::{
-    AutoCommit, ObjType, ROOT, ReadDoc,
+    AutoCommit, ObjType, ROOT, ReadDoc, ScalarValue,
     transaction::{CommitOptions, Transactable},
 };
 
@@ -168,6 +168,121 @@ fn change_metadata(grant: &WorkspaceGrant, person_id: &str, device_id: &str) -> 
         "message": "edit"
     })
     .to_string()
+}
+
+#[test]
+fn a_workspace_schema_can_define_its_own_application_source_record() {
+    let owner_seed = [81; 32];
+    let (owner, owner_device, owner_id, owner_certificates) = authority(owner_seed, [82; 32]);
+    let (editor, editor_device, editor_id, editor_certificates) = authority([83; 32], [84; 32]);
+    let editor_grant = grant(&owner, &owner_seed, &editor, 1);
+    let mut document = AutoCommit::new();
+    let entities = document.put_object(ROOT, "entities", ObjType::Map).unwrap();
+    let genesis = document.get_heads()[0].to_string();
+
+    let source = document.put_object(&entities, "field-notes", ObjType::Map).unwrap();
+    document.put(&source, "kind", "application_source").unwrap();
+    document.put(&source, "location", "Archive room").unwrap();
+    document.commit_with(CommitOptions::default().with_message(change_metadata(
+        &editor_grant,
+        &editor.person_id,
+        &editor_id,
+    )));
+    let write = document.get_heads()[0].to_string();
+    let records = vec![
+        change_proof(
+            &owner, &owner_device, &owner_id, &owner_certificates, &[genesis], None,
+        ),
+        change_proof(
+            &editor, &editor_device, &editor_id, &editor_certificates,
+            std::slice::from_ref(&write), Some(editor_grant),
+        ),
+    ];
+    let input = CausalAdmissionInput {
+        records,
+        snapshot: snapshot(owner, document.save()),
+        pending_change_bytes: vec![],
+        now_ms: 0,
+    };
+    let classify = |plan: CausalAdmissionPlan| {
+        plan.decisions.into_iter().find(|decision| decision.hash == write).unwrap().status
+    };
+    let admitted = evaluate_causal_admission_with_policy(input.clone(), |mut change| {
+        if change.role == WorkspaceRole::Editor {
+            assert_eq!(change.workspace_id, "workspace");
+            assert_eq!(change.change().hash().to_string(), write);
+            let (before, after) = change.roots()?;
+            assert_ne!(before, after);
+        }
+        Ok(())
+    }).unwrap();
+    assert_eq!(classify(admitted), CausalAdmissionStatus::Admitted { role: WorkspaceRole::Editor });
+
+    let denied = evaluate_causal_admission_with_policy(input.clone(), |change| {
+        if change.role == WorkspaceRole::Editor { return Err("Field notes are locked".into()); }
+        Ok(())
+    }).unwrap();
+    assert_eq!(classify(denied), CausalAdmissionStatus::Quarantined { reason: "Field notes are locked".into() });
+
+    let signer = crate::history_preparation::HistoryPreparationSigner {
+        person_id: input.snapshot.genesis_owner.person_id.clone(),
+        device_id: owner_id,
+        certificates: owner_certificates,
+    };
+    let legacy = crate::history_preparation::prepare_workspace_history(input.clone(), signer.clone()).unwrap();
+    let prepared = crate::history_preparation::prepare_workspace_history_with_policy(
+        input.clone(), signer.clone(), None, "field-notes@1", |_| Ok(()),
+    ).unwrap();
+    assert_eq!(prepared.admission_policy(), "field-notes@1");
+    assert_ne!(prepared.admission_revision(), legacy.admission_revision());
+    assert_eq!(classify(prepared.admission().clone()), CausalAdmissionStatus::Admitted { role: WorkspaceRole::Editor });
+    assert!(crate::history_preparation::prepare_workspace_history_with_policy(
+        input.clone(), signer, None, CAUSAL_ADMISSION_POLICY_ID, |_| Ok(()),
+    ).is_err());
+
+    let mut unsigned = input;
+    unsigned.records.pop();
+    let denied = evaluate_causal_admission_with_policy(unsigned, |change| {
+        assert_ne!(change.role, WorkspaceRole::Editor);
+        Ok(())
+    }).unwrap();
+    assert!(matches!(classify(denied), CausalAdmissionStatus::Quarantined { .. }));
+}
+
+#[test]
+fn a_workspace_schema_receives_verified_visitor_identity_for_its_policy() {
+    let owner_seed = [81; 32];
+    let (owner, owner_device, owner_id, owner_certificates) = authority(owner_seed, [82; 32]);
+    let (visitor, visitor_device, visitor_id, visitor_certificates) = authority([83; 32], [84; 32]);
+    let mut document = AutoCommit::new();
+    document.put(ROOT, "title", "Research notes").unwrap();
+    let genesis = document.get_heads()[0].to_string();
+    document.put(ROOT, "reviewed", true).unwrap();
+    let write = document.get_heads()[0].to_string();
+    let records = vec![
+        change_proof(&owner, &owner_device, &owner_id, &owner_certificates, &[genesis], None),
+        change_proof(&visitor, &visitor_device, &visitor_id, &visitor_certificates,
+            std::slice::from_ref(&write), Some(visitor_grant(&owner, &owner_seed, &visitor))),
+    ];
+    let input = CausalAdmissionInput {
+        records,
+        snapshot: snapshot(owner, document.save()),
+        pending_change_bytes: vec![],
+        now_ms: 0,
+    };
+    let mut visited = Vec::new();
+    let admitted = evaluate_causal_admission_with_policy(input, |change| {
+        if change.role == WorkspaceRole::Visitor {
+            assert_eq!(change.person_id, visitor.person_id);
+            assert_eq!(change.device_id, visitor_id);
+            visited.push(change.change().hash().to_string());
+        }
+        Ok(())
+    }).unwrap();
+    assert_eq!(visited, [write]);
+    assert!(admitted.decisions.iter().any(|decision| {
+        decision.status == CausalAdmissionStatus::Admitted { role: WorkspaceRole::Visitor }
+    }));
 }
 
 fn snapshot(owner: WorkspaceAuthority, document: Vec<u8>) -> WorkspaceWriteAuthorizationSnapshot {

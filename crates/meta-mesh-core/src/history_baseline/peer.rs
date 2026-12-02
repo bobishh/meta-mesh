@@ -8,8 +8,26 @@ pub fn verify_received_owner_attested_peer_history_baseline(
     signed_json: &[u8], baseline_document: &[u8], trusted_scope_authority: &crate::ScopeAuthoritySnapshot,
     previous: Option<&VerifiedReceivedHistoryBaseline>, reader: &mut impl HistoryArchivePlaintextReader,
 ) -> Result<VerifiedReceivedHistoryBaseline, String> {
+    verify_peer_history_baseline(signed_json, baseline_document, trusted_scope_authority, previous, reader, None)
+}
+
+/// Verify a peer archive using the application policy ID pinned by the receiver.
+pub fn verify_received_owner_attested_peer_history_baseline_with_policy(
+    signed_json: &[u8], baseline_document: &[u8], trusted_scope_authority: &crate::ScopeAuthoritySnapshot,
+    previous: Option<&VerifiedReceivedHistoryBaseline>, reader: &mut impl HistoryArchivePlaintextReader,
+    policy_id: &str,
+) -> Result<VerifiedReceivedHistoryBaseline, String> {
+    crate::history_preparation::validate_application_policy_id(policy_id)?;
+    verify_peer_history_baseline(signed_json, baseline_document, trusted_scope_authority, previous, reader, Some(policy_id))
+}
+
+fn verify_peer_history_baseline(
+    signed_json: &[u8], baseline_document: &[u8], trusted_scope_authority: &crate::ScopeAuthoritySnapshot,
+    previous: Option<&VerifiedReceivedHistoryBaseline>, reader: &mut impl HistoryArchivePlaintextReader,
+    policy_id: Option<&str>,
+) -> Result<VerifiedReceivedHistoryBaseline, String> {
     reader.ensure_current()?;
-    let received = verify_owner_attested_core(signed_json, baseline_document, trusted_scope_authority, previous)?;
+    let received = verify_owner_attested_core(signed_json, baseline_document, trusted_scope_authority, previous, policy_id)?;
     let payload = &received.envelope().payload;
     if payload.storage.is_some() {
         let (storage, locator) = payload.storage_binding()?;

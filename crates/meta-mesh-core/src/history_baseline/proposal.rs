@@ -186,7 +186,7 @@ fn prepare_payload<'a>(
         transition_id: rebase.transition_id().into(),
         source_heads: preparation.source_heads().to_vec(),
         admitted_heads,
-        admission_policy: crate::causal_admission::CAUSAL_ADMISSION_POLICY_ID.into(),
+        admission_policy: preparation.admission_policy().into(),
         admission_revision: preparation.admission_revision().into(),
         authority_revision: preparation.authority_digest().into(),
         person_id: preparation.signer().person_id.clone(),

@@ -45,6 +45,18 @@ accepted them before learning about revocation. Raw history remains evidence.
 A renewed grant permits new commands; it cannot approve an old signature merely
 by being attached to the same hash.
 
+Native applications can call `evaluate_causal_admission_with_policy` for Owner,
+Editor and Visitor changes. The policy receives the verified writer and only
+changes with admitted dependencies. It can inspect the document roots at that
+change's causal frontier and reject changes that violate its own content rules.
+The initial workspace change still requires an Owner.
+
+`prepare_workspace_history_with_policy` binds the application's versioned policy
+ID to the preparation revision, archived observations, and signed baseline.
+An application supplies its configured ID when verifying an Owner-attested
+baseline from encrypted storage or from a peer. It uses the same policy for
+the signed active tail. Existing archives keep their original policy IDs.
+
 An application can use `verify_scoped_workspace_grant` with its own automation
 scope type. MetaMesh checks the workspace, participant and owner signature before
 calling the application's scope validator. The application still decides which

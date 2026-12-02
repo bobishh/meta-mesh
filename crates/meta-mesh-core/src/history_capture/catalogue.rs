@@ -249,7 +249,7 @@ impl VerifiedHistoryArchiveCapture {
                 dependency_count: dependencies.len() as u64,
                 authorizations: proofs.finish(writer)?,
                 observation: (*observation).clone(),
-                admission_policy: crate::causal_admission::CAUSAL_ADMISSION_POLICY_ID.into(),
+                admission_policy: self.preparation.admission_policy().into(),
                 admission_revision: self.preparation.admission_revision().into(),
                 authority_revision: self.preparation.authority_digest().into(),
                 capture_revision: self.capture_revision.clone(),

@@ -16,8 +16,9 @@ mod receive;
 mod peer;
 
 pub use receive::{VerifiedReceivedHistoryBaseline, verify_received_history_baseline,
-    verify_received_owner_attested_history_baseline};
-pub use peer::verify_received_owner_attested_peer_history_baseline;
+    verify_received_owner_attested_history_baseline, verify_received_owner_attested_history_baseline_with_policy};
+pub use peer::{verify_received_owner_attested_peer_history_baseline,
+    verify_received_owner_attested_peer_history_baseline_with_policy};
 
 pub const HISTORY_BASELINE_DOMAIN: &str = "MESH-HISTORY/1";
 pub const HISTORY_BASELINE_CAPABILITY: &str = "workspace-history-baseline@2";
@@ -26,6 +27,10 @@ pub const MAX_HISTORY_BASELINE_BYTES: usize = 64 * 1024;
 /// Current compact document content has a separate budget from its bounded signed envelope.
 pub const MAX_HISTORY_BASIS_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
 pub const MAX_ATTESTED_HISTORY_BASELINE_BYTES: usize = 256 * 1024;
+
+fn legacy_admission_policy_supported(policy: &str) -> bool {
+    matches!(policy, "mesh-causal-admission@1" | "mesh-causal-admission@2" | "mesh-causal-admission@3" | "mesh-causal-admission@4")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -132,6 +137,9 @@ impl<'a> VerifiedHistoryBasisArchive<'a> {
         &'a self,
         parent: HistoryBaselineParent<'_>,
     ) -> Result<HistoryBaselineProposal<'a>, String> {
+        if !legacy_admission_policy_supported(self.capture().preparation().admission_policy()) {
+            return Err("Application history policies require an Owner-attested baseline".into());
+        }
         proposal::prepare(self, parent)
     }
 

@@ -327,27 +327,19 @@ fn model_input(fixture: &Fixture, state: &Value, replica: &str) -> CausalAdmissi
         }
     }
 
-    // Signed revocation frontier ends at `inside`; its verified ancestry contains
-    // root and inside. Keep all other received changes as parseable pending bytes
-    // so missing dependency states are represented without trusting a host DAG.
+    // The raw snapshot contains the materialized causal union. Only a received
+    // change whose dependencies have not arrived stays in the pending bytes.
     let revocation_known = proofs.contains("revocation");
     let mut authority_doc = fixture.root_doc.clone();
-    if revocation_known {
-        authority_doc
-            .apply_changes([fixture.changes["inside"].clone()])
-            .unwrap();
+    let mut pending_change_bytes = Vec::new();
+    for id in IDS.into_iter().filter(|id| *id != "root" && received.contains(*id)) {
+        let change = &fixture.changes[id];
+        if change.deps().iter().all(|hash| authority_doc.get_change_meta_by_hash(hash).is_some()) {
+            authority_doc.apply_changes([change.clone()]).unwrap();
+        } else {
+            pending_change_bytes.push(change.raw_bytes().to_vec());
+        }
     }
-    let integrated = if revocation_known {
-        HashSet::from([String::from("root"), String::from("inside")])
-    } else {
-        HashSet::from([String::from("root")])
-    };
-    let pending_change_bytes = IDS
-        .iter()
-        .copied()
-        .filter(|id| received.contains(*id) && !integrated.contains(*id))
-        .map(|id| fixture.changes[id].raw_bytes().to_vec())
-        .collect::<Vec<_>>();
     let mut snapshot = WorkspaceWriteAuthorizationSnapshot {
         workspace_id: "workspace".into(),
         genesis_owner: fixture.owner.clone(),

@@ -24,6 +24,18 @@ impl HistoryArchiveWriter for Objects {
     }
 }
 
+struct Plain(BTreeMap<String, Vec<u8>>);
+impl crate::history_capture::HistoryArchivePlaintextReader for Plain {
+    fn ensure_current(&mut self) -> Result<(), String> { Ok(()) }
+    fn read(&mut self, id: &str) -> Result<Vec<u8>, String> { self.0.get(id).cloned().ok_or("missing plaintext proof".into()) }
+}
+impl From<&Objects> for Plain {
+    fn from(objects: &Objects) -> Self {
+        Self(objects.0.iter().map(|object| (object["objectId"].as_str().unwrap().to_owned(),
+            decode(&object["bytes"]))).collect())
+    }
+}
+
 fn proof(
     source: &CausalAdmissionInput,
     signer: &HistoryPreparationSigner,
@@ -570,17 +582,81 @@ fn given_imported_item_without_transaction_metadata_when_reading_archived_versio
 }
 
 #[test]
+fn alternate_application_policy_survives_cold_archive_restore_and_admits_its_tail() {
+    use crate::{
+        causal_admission::CausalAdmissionStatus,
+        history_baseline::{verify_received_owner_attested_history_baseline_with_policy,
+            verify_received_owner_attested_peer_history_baseline_with_policy},
+        history_preparation::prepare_workspace_history_with_policy,
+    };
+
+    let policy = "field-notes@1";
+    let source = fresh_source();
+    let owner = &source.snapshot.expected_current_owner;
+    let signer = HistoryPreparationSigner {
+        person_id: owner.person_id.clone(),
+        device_id: owner.certificates[0].payload.device_id.clone(),
+        certificates: owner.certificates.clone(),
+    };
+    let control_json = serde_json::to_vec(&history_control_value(&source.snapshot).unwrap()).unwrap();
+    let authorization_json = source.records.iter().map(|record| serde_json::to_vec(record).unwrap()).collect();
+    let prepared = prepare_workspace_history_with_policy(source.clone(), signer.clone(), None, policy, |_| Ok(())).unwrap();
+    let capture = capture_workspace_history(prepared, 1, HistoryOriginalEvidence { control_json, authorization_json }).unwrap();
+    let mut objects = Objects::default();
+    let catalogue = capture.write_catalogue(&mut objects).unwrap();
+    let mut plain = Plain::from(&objects);
+    let fixture = json!({"catalogue":catalogue,"objects":objects.0});
+    let scope = scope();
+    let (mut reader, root, _, _) = objects_and_directory(&fixture, &scope);
+    let storage = capture.verify_storage_directory(&scope, &root, &mut reader).unwrap();
+    let coverage = complete_coverage(&storage);
+    let rebase = capture.preparation().rebase(1, coverage.data_transition_id()).unwrap();
+    let trusted = super::baseline::signed_scope_snapshot(&source.snapshot.workspace_id, owner);
+    let bound = capture.bind_rebase(&rebase, &coverage).unwrap();
+    assert!(bound.propose_baseline(HistoryBaselineParent::Initial).is_err());
+    let proposal = bound.propose_owner_attested_baseline(HistoryBaselineParent::Initial, &trusted).unwrap();
+    assert_eq!(proposal.payload().admission_policy, policy);
+    let signed = super::baseline::sign_payload(serde_json::to_value(proposal.payload()).unwrap(), &[152; 32],
+        &signer.device_id, HISTORY_BASELINE_DOMAIN);
+    let (mut cold_reader, _, _, _) = objects_and_directory(&fixture, &scope);
+    assert!(crate::history_baseline::verify_received_owner_attested_history_baseline(
+        &signed, rebase.document(), &scope, coverage.authority(), &trusted, None, &mut cold_reader,
+    ).is_err());
+    assert!(verify_received_owner_attested_history_baseline_with_policy(
+        &signed, rebase.document(), &scope, coverage.authority(), &trusted, None, &mut cold_reader, "field-notes@2",
+    ).is_err());
+    let received = verify_received_owner_attested_history_baseline_with_policy(
+        &signed, rebase.document(), &scope, coverage.authority(), &trusted, None, &mut cold_reader, policy,
+    ).unwrap();
+    assert_eq!(received.storage_verification(), "encrypted-correspondence");
+    crate::history_capture::verify_archived_snapshot(&received, &scope, &source.snapshot.document, &mut cold_reader).unwrap();
+    let peer = verify_received_owner_attested_peer_history_baseline_with_policy(
+        &signed, rebase.document(), &trusted, None, &mut plain, policy,
+    ).unwrap();
+    assert_eq!(peer.document(), received.document());
+
+    let mut active = AutoCommit::load(received.document()).unwrap();
+    active.put(ROOT, "reviewed", true).unwrap();
+    let tail_hash = active.get_heads()[0].to_string();
+    let mut tail = source;
+    tail.snapshot.document = active.save();
+    tail.records = vec![proof(&tail, &signer, &[152; 32], vec![tail_hash.clone()])];
+    assert!(received.admit_tail(tail.clone()).is_err());
+    let next = prepare_workspace_history_with_policy(tail, signer, Some(&received), policy, |change| {
+        assert_eq!(change.change().hash().to_string(), tail_hash);
+        Err("Review metadata is currently locked".into())
+    }).unwrap();
+    assert!(next.admission().decisions.iter().any(|entry| entry.hash == tail_hash && entry.status ==
+        CausalAdmissionStatus::Quarantined { reason: "Review metadata is currently locked".into() }));
+    assert_eq!(next.admission_policy(), policy);
+}
+
+#[test]
 fn given_authorized_peer_plaintext_proofs_when_verifying_owner_basis_then_require_signed_paths_without_rusty_read_keys() {
-    struct Plain(BTreeMap<String, Vec<u8>>);
-    impl crate::history_capture::HistoryArchivePlaintextReader for Plain {
-        fn ensure_current(&mut self) -> Result<(), String> { Ok(()) }
-        fn read(&mut self, id: &str) -> Result<Vec<u8>, String> { self.0.get(id).cloned().ok_or("missing plaintext proof".into()) }
-    }
     let capture = capture_source(fresh_source(), 1, None);
     let mut objects = Objects::default();
     let catalogue = capture.write_catalogue(&mut objects).unwrap();
-    let mut plain = Plain(objects.0.iter().map(|object| (object["objectId"].as_str().unwrap().to_owned(),
-        URL_SAFE_NO_PAD.decode(object["bytes"].as_str().unwrap()).unwrap())).collect());
+    let mut plain = Plain::from(&objects);
     let fixture = json!({"catalogue":catalogue,"objects":objects.0});
     let scope = scope();
     let (mut reader, root, _, _) = objects_and_directory(&fixture, &scope);

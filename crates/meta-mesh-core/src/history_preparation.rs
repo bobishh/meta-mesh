@@ -1,7 +1,10 @@
 //! Full-history validation is a preparation step, never an ordinary write shortcut.
 use crate::{
     DEFAULT_SIGNATURE_DOMAIN, DeviceCertificate, PublicIdentity, WorkspaceAuthority,
-    causal_admission::{CausalAdmissionInput, CausalAdmissionPlan, evaluate_causal_admission},
+    causal_admission::{
+        CAUSAL_ADMISSION_POLICY_ID, CausalAdmissionInput, CausalAdmissionPlan, CausalContentChange,
+        evaluate_causal_admission, evaluate_causal_admission_with_policy,
+    },
     certificate_hash, verify_device_certificate_chain,
 };
 use automerge::AutoCommit;
@@ -27,6 +30,7 @@ pub struct VerifiedHistoryPreparation {
     signer: HistoryPreparationSigner,
     source_heads: Vec<String>,
     authority_digest: String,
+    admission_policy: String,
     admission_revision: String,
 }
 
@@ -52,9 +56,12 @@ impl VerifiedHistoryPreparation {
     pub fn admission_revision(&self) -> &str {
         &self.admission_revision
     }
+    pub fn admission_policy(&self) -> &str {
+        &self.admission_policy
+    }
 
     pub fn assert_source_current(&self, source: &CausalAdmissionInput) -> Result<(), String> {
-        if source_revision(source)? != self.admission_revision {
+        if source_revision_for_policy(source, self.admission_policy())? != self.admission_revision {
             return Err("History preparation source or authority changed".into());
         }
         Ok(())
@@ -69,7 +76,25 @@ pub fn prepare_workspace_history(
     // cannot replace the derived admission projection with a claimed cache result.
     validate_source_bounds(&source)?;
     let admission = evaluate_causal_admission(source.clone())?;
-    finish_preparation(source, signer, admission)
+    finish_preparation(source, signer, admission, CAUSAL_ADMISSION_POLICY_ID)
+}
+
+/// Prepare capture with deterministic rules selected by the application.
+/// The versioned policy ID is bound to the resulting revision and signed archive.
+pub fn prepare_workspace_history_with_policy(
+    source: CausalAdmissionInput,
+    signer: HistoryPreparationSigner,
+    basis: Option<&crate::history_baseline::VerifiedReceivedHistoryBaseline>,
+    policy_id: &str,
+    policy: impl FnMut(CausalContentChange<'_>) -> Result<(), String>,
+) -> Result<VerifiedHistoryPreparation, String> {
+    validate_application_policy_id(policy_id)?;
+    validate_source_bounds(&source)?;
+    let admission = match basis {
+        Some(basis) => basis.admit_tail_with_policy(source.clone(), policy_id, policy)?,
+        None => evaluate_causal_admission_with_policy(source.clone(), policy)?,
+    };
+    finish_preparation(source, signer, admission, policy_id)
 }
 
 /// Prepare a new bounded history capture from a Native-verified compact basis.
@@ -82,13 +107,14 @@ pub fn prepare_workspace_history_from_basis(
 ) -> Result<VerifiedHistoryPreparation, String> {
     validate_source_bounds(&source)?;
     let admission = basis.admit_tail(source.clone())?;
-    finish_preparation(source, signer, admission)
+    finish_preparation(source, signer, admission, CAUSAL_ADMISSION_POLICY_ID)
 }
 
 fn finish_preparation(
     source: CausalAdmissionInput,
     signer: HistoryPreparationSigner,
     admission: CausalAdmissionPlan,
+    admission_policy: &str,
 ) -> Result<VerifiedHistoryPreparation, String> {
     let context = crate::authorization::ValidatedWorkspaceWriteAuthorizationContext::from_snapshot(
         &source.snapshot,
@@ -126,7 +152,7 @@ fn finish_preparation(
         .collect::<Vec<_>>();
     source_heads.sort_unstable();
     let authority_digest = authority_digest(&source)?;
-    let admission_revision = source_revision(&source)?;
+    let admission_revision = source_revision_for_policy(&source, admission_policy)?;
     Ok(VerifiedHistoryPreparation {
         source,
         admission,
@@ -134,6 +160,7 @@ fn finish_preparation(
         signer,
         source_heads,
         authority_digest,
+        admission_policy: admission_policy.into(),
         admission_revision,
     })
 }
@@ -216,12 +243,26 @@ pub(crate) fn authority_digest_snapshot(
     Ok(URL_SAFE_NO_PAD.encode(digest.finalize()))
 }
 
-// Length-delimited exact bytes avoid expanding an Automerge save into a giant
-// JSON array. Receiver wall-clock metadata is deliberately outside this revision.
-fn source_revision(source: &CausalAdmissionInput) -> Result<String, String> {
-    source_revision_for_policy(source, crate::causal_admission::CAUSAL_ADMISSION_POLICY_ID)
+pub(crate) fn validate_application_policy_id(id: &str) -> Result<(), String> {
+    let valid = id.len() <= 96
+        && id.split_once('@').is_some_and(|(name, version)| {
+            !name.is_empty()
+                && !name.starts_with("mesh-")
+                && name.bytes().all(|byte| {
+                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
+                })
+                && !version.starts_with('0')
+                && version.bytes().all(|byte| byte.is_ascii_digit())
+                && version.parse::<u32>().is_ok()
+        });
+    if !valid {
+        return Err("Invalid application history policy ID".into());
+    }
+    Ok(())
 }
 
+// Length-delimited exact bytes avoid expanding an Automerge save into a giant
+// JSON array. Receiver wall-clock metadata is deliberately outside this revision.
 fn source_revision_for_policy(
     source: &CausalAdmissionInput,
     policy: &str,

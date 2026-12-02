@@ -69,7 +69,37 @@ pub fn verify_received_owner_attested_history_baseline(
     previous: Option<&VerifiedReceivedHistoryBaseline>,
     reader: &mut impl HistoryArchiveEncryptedReader,
 ) -> Result<VerifiedReceivedHistoryBaseline, String> {
-    let mut received = verify_owner_attested_core(signed_json, baseline_document, trusted_scope_authority, previous)?;
+    verify_encrypted_owner_attested_baseline(signed_json, baseline_document, scope, pinned_storage,
+        trusted_scope_authority, previous, reader, None)
+}
+
+/// Verify an archive using the application policy ID pinned by the receiver.
+pub fn verify_received_owner_attested_history_baseline_with_policy(
+    signed_json: &[u8],
+    baseline_document: &[u8],
+    scope: &HistoryArchiveEncryptionScope,
+    pinned_storage: &HistoryArchiveCoverageAuthority,
+    trusted_scope_authority: &crate::ScopeAuthoritySnapshot,
+    previous: Option<&VerifiedReceivedHistoryBaseline>,
+    reader: &mut impl HistoryArchiveEncryptedReader,
+    policy_id: &str,
+) -> Result<VerifiedReceivedHistoryBaseline, String> {
+    crate::history_preparation::validate_application_policy_id(policy_id)?;
+    verify_encrypted_owner_attested_baseline(signed_json, baseline_document, scope, pinned_storage,
+        trusted_scope_authority, previous, reader, Some(policy_id))
+}
+
+fn verify_encrypted_owner_attested_baseline(
+    signed_json: &[u8],
+    baseline_document: &[u8],
+    scope: &HistoryArchiveEncryptionScope,
+    pinned_storage: &HistoryArchiveCoverageAuthority,
+    trusted_scope_authority: &crate::ScopeAuthoritySnapshot,
+    previous: Option<&VerifiedReceivedHistoryBaseline>,
+    reader: &mut impl HistoryArchiveEncryptedReader,
+    policy_id: Option<&str>,
+) -> Result<VerifiedReceivedHistoryBaseline, String> {
+    let mut received = verify_owner_attested_core(signed_json, baseline_document, trusted_scope_authority, previous, policy_id)?;
     let payload = &received.envelope.payload;
     let (storage, _) = payload.storage_binding()?;
     if scope.key_epoch == 0 || storage.key_epoch != scope.key_epoch ||
@@ -89,6 +119,7 @@ pub(super) fn verify_owner_attested_core(
     signed_json: &[u8], baseline_document: &[u8],
     trusted_scope_authority: &crate::ScopeAuthoritySnapshot,
     previous: Option<&VerifiedReceivedHistoryBaseline>,
+    policy_id: Option<&str>,
 ) -> Result<VerifiedReceivedHistoryBaseline, String> {
     validate_basis_document_length(baseline_document.len())?;
     if signed_json.len() > MAX_ATTESTED_HISTORY_BASELINE_BYTES {
@@ -126,8 +157,8 @@ pub(super) fn verify_owner_attested_core(
             .checked_add(payload.archive.pending_count)
             .and_then(|count| count.checked_add(payload.archive.quarantined_count))
             .ok_or("Archive classification count overflow")?
-        || !matches!(payload.admission_policy.as_str(),
-            "mesh-causal-admission@1" | "mesh-causal-admission@2" | "mesh-causal-admission@3" | "mesh-causal-admission@4")
+        || !policy_id.map_or_else(|| super::legacy_admission_policy_supported(&payload.admission_policy),
+            |expected| expected == payload.admission_policy)
     {
         return Err("Invalid owner-attested baseline context or required policy floor".into());
     }
@@ -256,6 +287,29 @@ impl VerifiedReceivedHistoryBaseline {
         &self,
         input: crate::causal_admission::CausalAdmissionInput,
     ) -> Result<crate::causal_admission::CausalAdmissionPlan, String> {
+        if !super::legacy_admission_policy_supported(&self.envelope.payload.admission_policy) {
+            return Err("History tail requires its application policy".into());
+        }
+        let basis_hash = self.verify_tail_basis(&input)?;
+        crate::causal_admission::evaluate_causal_admission_from_history_basis(input, &basis_hash, None)
+    }
+
+    /// Validate the signed tail under the same application policy as the verified basis.
+    pub fn admit_tail_with_policy(
+        &self,
+        input: crate::causal_admission::CausalAdmissionInput,
+        policy_id: &str,
+        mut policy: impl FnMut(crate::causal_admission::CausalContentChange<'_>) -> Result<(), String>,
+    ) -> Result<crate::causal_admission::CausalAdmissionPlan, String> {
+        crate::history_preparation::validate_application_policy_id(policy_id)?;
+        if policy_id != self.envelope.payload.admission_policy {
+            return Err("History tail application policy does not match the verified basis".into());
+        }
+        let basis_hash = self.verify_tail_basis(&input)?;
+        crate::causal_admission::evaluate_causal_admission_from_history_basis(input, &basis_hash, Some(&mut policy))
+    }
+
+    fn verify_tail_basis(&self, input: &crate::causal_admission::CausalAdmissionInput) -> Result<String, String> {
         let payload = &self.envelope.payload;
         if input.snapshot.workspace_id != payload.workspace_id {
             return Err("History tail belongs to another workspace".into());
@@ -279,7 +333,7 @@ impl VerifiedReceivedHistoryBaseline {
         {
             return Err("History tail does not descend from the verified compact basis".into());
         }
-        crate::causal_admission::evaluate_causal_admission_from_history_basis(input, &basis_hash)
+        Ok(basis_hash)
     }
 
     /// Historical lookup follows only the exact signed parent and preserved authority ledger.
@@ -433,8 +487,7 @@ fn validate_payload_basics(
             != payload.archive.admitted_count.checked_add(payload.archive.pending_count)
                 .and_then(|count| count.checked_add(payload.archive.quarantined_count))
                 .ok_or("Archive classification count overflow")?
-        || !matches!(payload.admission_policy.as_str(),
-            "mesh-causal-admission@1" | "mesh-causal-admission@2" | "mesh-causal-admission@3" | "mesh-causal-admission@4")
+        || !super::legacy_admission_policy_supported(&payload.admission_policy)
         || !valid_locator(payload, locator)
         || storage.data_transition_id == storage.directory_transition_id
     {
