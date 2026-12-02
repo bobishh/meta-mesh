@@ -1,5 +1,6 @@
 use std::io::{BufRead, Write};
 
+use iroh::{RelayUrl, endpoint::RelayMode};
 use meta_mesh_core::{
     AutomergeSyncEngine, AutomergeSyncFrame, IncomingWorkspaceChangeAuthorization,
     MeshAuthenticatedSessions, PairingCodec, WorkspaceWriteAuthorizationSnapshot,
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 struct ProbeConfig {
     secret: String,
     snapshot: WorkspaceWriteAuthorizationSnapshot,
+    relay_url: Option<RelayUrl>,
 }
 
 #[tokio::main]
@@ -24,9 +26,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut config: ProbeConfig = serde_json::from_str(&line)?;
     let node = NativeNode::start_with_options(NativeNodeOptions {
         allow_any: true,
+        relay_mode: config
+            .relay_url
+            .clone()
+            .map_or(RelayMode::Default, |url| RelayMode::custom([url])),
         ..NativeNodeOptions::default()
     })
     .await?;
+    if let Some(relay) = &config.relay_url {
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            while !node.addr().relay_urls().any(|url| url == relay) {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await?;
+    }
     let local_device_id = node.endpoint_id().to_string();
     let mut engine = AutomergeSyncEngine::new(&local_device_id, None)?;
     engine.load_document(
