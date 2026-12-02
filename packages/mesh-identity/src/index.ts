@@ -99,15 +99,18 @@ export type IdentityAuthorityView = {
 }
 
 const verifiedDeviceAuthority: unique symbol = Symbol("verifiedIdentityDeviceAuthority")
-const verifiedDeviceAuthorityState = new WeakMap<object, {
+type VerifiedDeviceAuthorityState = {
   identity: PublicIdentity
+  domain: string
   certificates: DeviceCertificate[]
+  byDevice: ReadonlyMap<string, DeviceCertificate>
+  byHash: ReadonlyMap<string, DeviceCertificate>
   revocations: IdentityDeviceRevocation[]
-  revokedDeviceIds: Set<string>
   blockedDeviceIds: Set<string>
-}>()
+}
+const verifiedDeviceAuthorityState = new WeakMap<object, VerifiedDeviceAuthorityState>()
 const verifiedIdentityAuthorityView = Symbol("verifiedIdentityAuthorityView")
-const verifiedIdentityAuthorityViews = new WeakMap<object, IdentityAuthorityView>()
+const verifiedIdentityAuthorityViews = new WeakMap<object, VerifiedDeviceAuthorityState>()
 export type VerifiedIdentityAuthorityView = IdentityAuthorityView & {
   [verifiedIdentityAuthorityView]: true
 }
@@ -654,6 +657,12 @@ export async function certificateHash(certificate: DeviceCertificate): Promise<s
   return sha256Base64Url(new TextEncoder().encode(canonicalizeJson(certificate)))
 }
 
+async function indexCertificateHashes(certificates: readonly DeviceCertificate[]): Promise<Map<string, DeviceCertificate>> {
+  const byHash = new Map<string, DeviceCertificate>()
+  for (const certificate of certificates) byHash.set(await certificateHash(certificate), certificate)
+  return byHash
+}
+
 /** Return the active device's exact leaf-to-root certificate chain from a verified catalog. */
 export async function identityDeviceCertificateChain(
   identity: PublicIdentity,
@@ -664,17 +673,14 @@ export async function identityDeviceCertificateChain(
   const authority = await verifyIdentityDeviceAuthority(identity, evidence, domain)
   const state = verifiedDeviceAuthorityState.get(authority)
   if (!state || state.blockedDeviceIds.has(deviceId)) throw new Error("Identity device access is revoked")
-  const byDevice = new Map(state.certificates.map(certificate => [certificate.payload.deviceId, certificate]))
-  const byHash = new Map<string, DeviceCertificate>()
-  for (const certificate of state.certificates) byHash.set(await certificateHash(certificate), certificate)
   const chain: DeviceCertificate[] = []
-  let current = byDevice.get(deviceId)
+  let current = state.byDevice.get(deviceId)
   if (!current) throw new Error("Missing device certificate")
   while (current) {
     chain.push(structuredClone(current))
     const parentHash = current.payload.issuerCertificateHash
     if (parentHash === null) return chain
-    current = byHash.get(parentHash)
+    current = state.byHash.get(parentHash)
     if (!current) throw new Error("Invalid device certificate chain")
   }
   throw new Error("Invalid device certificate chain")
@@ -687,32 +693,44 @@ export async function verifyDeviceCertificateChain(
   domain = "MATCH/1",
 ): Promise<string> {
   if (await publicKeyId(identity.publicKey) !== identity.personId) throw new Error("Identity does not match its key")
+  assertCertificateChainSize(certificates)
+  const byHash = await indexCertificateHashes(certificates)
+  const leaf = certificates.find(certificate => certificate.payload.deviceId === deviceId)
+  if (!leaf) throw new Error("Missing device certificate")
+  await verifyDeviceCertificatePath(identity, leaf, byHash, domain, new Set())
+  return leaf.payload.devicePublicKey
+}
+
+function assertCertificateChainSize(certificates: DeviceCertificate[]) {
   if (!Array.isArray(certificates) || certificates.length < 1 || certificates.length > 32) {
     throw new Error("Invalid certificate chain")
   }
-  const byHash = new Map<string, DeviceCertificate>()
-  for (const certificate of certificates) byHash.set(await certificateHash(certificate), certificate)
-  const leaf = certificates.find(certificate => certificate.payload.deviceId === deviceId)
-  if (!leaf) throw new Error("Missing device certificate")
-  let current: DeviceCertificate | undefined = leaf
+}
+
+/** Reuse a verified issuer only within this index, identity and signature domain. */
+async function verifyDeviceCertificatePath(identity: PublicIdentity, leaf: DeviceCertificate,
+  byHash: ReadonlyMap<string, DeviceCertificate>, domain: string, verified: Set<DeviceCertificate>) {
+  let current = leaf
+  const path: DeviceCertificate[] = []
   const seen = new Set<string>()
-  while (current) {
+  while (!verified.has(current)) {
     const payload = current.payload
     if (payload.kind !== "device-certificate" || payload.version !== 1 ||
       payload.personId !== identity.personId || await publicKeyId(payload.devicePublicKey) !== payload.deviceId ||
       seen.has(payload.deviceId)) throw new Error("Invalid device certificate")
     seen.add(payload.deviceId)
+    path.push(current)
     if (payload.issuerCertificateHash === null) {
       if (current.signerKeyId !== identity.personId ||
         !await verifyEnvelope(current, identity.publicKey, domain)) throw new Error("Invalid root certificate")
-      return leaf.payload.devicePublicKey
+      break
     }
     const issuer = byHash.get(payload.issuerCertificateHash)
     if (!issuer || !issuer.payload.canEnrollDevices || current.signerKeyId !== issuer.payload.deviceId ||
       !await verifyEnvelope(current, issuer.payload.devicePublicKey, domain)) throw new Error("Invalid certificate chain")
     current = issuer
   }
-  throw new Error("Invalid certificate chain")
+  for (const certificate of path) verified.add(certificate)
 }
 
 /** Verify an append-only, revision-ordered Identity device authority view. */
@@ -721,6 +739,7 @@ export async function verifyIdentityDeviceAuthority(
   evidenceValue: IdentityDeviceAuthorityEvidence,
   domain = "MATCH/1",
 ): Promise<VerifiedIdentityDeviceAuthority> {
+  identity = structuredClone(identity)
   const evidence = structuredClone(evidenceValue)
   if (!evidence || !Array.isArray(evidence.certificates) || evidence.certificates.length < 1 ||
       evidence.certificates.length > 256 || !Array.isArray(evidence.revocations) || evidence.revocations.length > 256) {
@@ -732,13 +751,17 @@ export async function verifyIdentityDeviceAuthority(
     if (typeof deviceId !== "string" || byDevice.has(deviceId)) throw new Error("Conflicting Identity device certificate")
     byDevice.set(deviceId, certificate)
   }
-  for (const deviceId of byDevice.keys()) {
-    await verifyDeviceCertificateChain(identity, deviceId, evidence.certificates, domain)
+  if (await publicKeyId(identity.publicKey) !== identity.personId) throw new Error("Identity does not match its key")
+  assertCertificateChainSize(evidence.certificates)
+  const byHash = await indexCertificateHashes(evidence.certificates)
+  const verified = new Set<DeviceCertificate>()
+  for (const certificate of byDevice.values()) {
+    await verifyDeviceCertificatePath(identity, certificate, byHash, domain, verified)
   }
 
   const ordered = [...evidence.revocations].sort((left, right) => left?.payload?.revision - right?.payload?.revision)
-  const revoked = new Set<string>()
-  const coveredSubtrees = new Set<string>()
+  const revokedDeviceIds: string[] = []
+  const blocked = new Set<string>()
   let totalProfileOperations = 0
   for (let index = 0; index < ordered.length; index += 1) {
     const record = ordered[index]!
@@ -750,15 +773,13 @@ export async function verifyIdentityDeviceAuthority(
         !Number.isSafeInteger(payload.revision) || payload.revision !== index + 1 ||
         !payload.profileOperationHashes || typeof payload.profileOperationHashes !== "object" ||
         Array.isArray(payload.profileOperationHashes) || Object.keys(payload.profileOperationHashes).length > 256 ||
-        typeof signerId !== "string" || signerId === payload.deviceId || revoked.has(payload.deviceId) ||
-        await isChainRevoked(signerId, revoked, evidence.certificates) ||
-        await isChainRevoked(payload.deviceId, revoked, evidence.certificates)) {
+        typeof signerId !== "string" || signerId === payload.deviceId || !byDevice.has(signerId) ||
+        blocked.has(signerId) || blocked.has(payload.deviceId)) {
       throw new Error("Identity device revocation is invalid or has been superseded")
     }
-    const subtree = await identityDeviceDescendants(payload.deviceId, evidence.certificates)
+    const subtree = certificateDescendants(payload.deviceId, evidence.certificates, byHash)
     for (const deviceId of subtree) {
-      if (coveredSubtrees.has(deviceId)) throw new Error("Overlapping Identity device revocation subtrees")
-      coveredSubtrees.add(deviceId)
+      if (blocked.has(deviceId)) throw new Error("Overlapping Identity device revocation subtrees")
     }
     let observedOperationCount = 0
     for (const [deviceId, hashes] of Object.entries(payload.profileOperationHashes)) {
@@ -773,26 +794,19 @@ export async function verifyIdentityDeviceAuthority(
     if (totalProfileOperations > 512) throw new Error("Identity profile revocation history exceeds the limit")
     const signer = byDevice.get(signerId)
     if (!signer?.payload.canEnrollDevices) throw new Error("Identity device lacks revocation authority")
-    const signerKey = await verifyDeviceCertificateChain(identity, signerId, evidence.certificates, domain)
-    if (!await verifyEnvelope(record, signerKey, domain)) throw new Error("Invalid Identity device revocation signature")
-    revoked.add(payload.deviceId)
-    if (!(await activeManagementDevices(identity, evidence.certificates, revoked, domain))) {
+    if (!await verifyEnvelope(record, signer.payload.devicePublicKey, domain)) throw new Error("Invalid Identity device revocation signature")
+    revokedDeviceIds.push(payload.deviceId)
+    for (const deviceId of subtree) blocked.add(deviceId)
+    if (!evidence.certificates.some(certificate => certificate.payload.canEnrollDevices && !blocked.has(certificate.payload.deviceId))) {
       throw new Error("Identity device revocation would remove the last management authority")
     }
   }
-  const blockedDeviceIds: string[] = []
-  for (const deviceId of byDevice.keys()) {
-    if (await isChainRevoked(deviceId, revoked, evidence.certificates)) blockedDeviceIds.push(deviceId)
-  }
-  const authority: VerifiedIdentityDeviceAuthority = { ...evidence, identity: structuredClone(identity),
-    revokedDeviceIds: [...revoked], blockedDeviceIds,
+  const blockedDeviceIds = [...byDevice.keys()].filter(deviceId => blocked.has(deviceId))
+  const authority: VerifiedIdentityDeviceAuthority = { ...structuredClone(evidence), identity: structuredClone(identity),
+    revokedDeviceIds, blockedDeviceIds,
     [verifiedDeviceAuthority]: true }
   verifiedDeviceAuthorityState.set(authority, {
-    identity: structuredClone(identity),
-    certificates: structuredClone(evidence.certificates),
-    revocations: structuredClone(ordered),
-    revokedDeviceIds: new Set(revoked),
-    blockedDeviceIds: new Set(blockedDeviceIds),
+    identity, domain, certificates: evidence.certificates, byDevice, byHash, revocations: ordered, blockedDeviceIds: blocked,
   })
   return authority
 }
@@ -883,7 +897,7 @@ export async function verifyIdentityAuthorityView(
     certificates: structuredClone(value.certificates) as DeviceCertificate[],
     revocations: structuredClone(value.revocations) as IdentityDeviceRevocation[],
   }
-  await verifyIdentityDeviceAuthority(identity, evidence, domain)
+  const authority = await verifyIdentityDeviceAuthority(identity, evidence, domain)
   const expectedHead = await identityAuthorityHead(identity, evidence.revocations)
   if (canonicalizeJson(value.revocationHead) !== canonicalizeJson(expectedHead)) {
     throw new Error("Identity authority view has an invalid revocation head")
@@ -892,7 +906,7 @@ export async function verifyIdentityAuthorityView(
   if (value.viewDigest !== expected.viewDigest) throw new Error("Identity authority view digest mismatch")
   const verified = structuredClone(expected) as VerifiedIdentityAuthorityView
   Object.defineProperty(verified, verifiedIdentityAuthorityView, { value: true, enumerable: false })
-  verifiedIdentityAuthorityViews.set(verified, structuredClone(expected))
+  verifiedIdentityAuthorityViews.set(verified, verifiedDeviceAuthorityState.get(authority)!)
   return verified
 }
 
@@ -934,14 +948,17 @@ export async function authorizeIdentityDataDevice(
   deviceId: DeviceId,
   domain = "MATCH/1",
 ): Promise<string> {
-  const view = verifiedIdentityAuthorityViews.get(authorityView)
-  if (!view || !authorityView[verifiedIdentityAuthorityView]) throw new Error("Identity authority view was not verified")
-  const identity: PublicIdentity = { personId: view.personId, publicKey: view.identityPublicKey, displayName: "" }
-  const authority = await verifyIdentityDeviceAuthority(identity,
-    { certificates: view.certificates, revocations: view.revocations }, domain)
-  const state = verifiedDeviceAuthorityState.get(authority)
-  if (!state || state.blockedDeviceIds.has(deviceId)) throw new Error("Identity device access is revoked")
-  return verifyDeviceCertificateChain(identity, deviceId, authority.certificates, domain)
+  let state = verifiedIdentityAuthorityViews.get(authorityView)
+  if (!state || !authorityView[verifiedIdentityAuthorityView]) throw new Error("Identity authority view was not verified")
+  if (state.domain !== domain) {
+    const authority = await verifyIdentityDeviceAuthority(state.identity,
+      { certificates: state.certificates, revocations: state.revocations }, domain)
+    state = verifiedDeviceAuthorityState.get(authority)!
+  }
+  if (state.blockedDeviceIds.has(deviceId)) throw new Error("Identity device access is revoked")
+  const certificate = state.byDevice.get(deviceId)
+  if (!certificate) throw new Error("Missing device certificate")
+  return certificate.payload.devicePublicKey
 }
 
 async function makeIdentityAuthorityView(
@@ -981,10 +998,12 @@ export async function authorizeIdentityDevice(
   const state = verifiedDeviceAuthorityState.get(authority)
   if (!state || !authority[verifiedDeviceAuthority]) throw new Error("Identity device authority was not verified")
   if (state.blockedDeviceIds.has(deviceId)) throw new Error("Identity device access is revoked")
-  if (!state.certificates.find(value => value.payload.deviceId === deviceId)?.payload.canEnrollDevices) {
+  const certificate = state.byDevice.get(deviceId)
+  if (!certificate?.payload.canEnrollDevices) {
     throw new Error("Device lacks Identity management authority")
   }
-  return verifyDeviceCertificateChain(state.identity, deviceId, state.certificates, domain)
+  return state.domain === domain ? certificate.payload.devicePublicKey
+    : verifyDeviceCertificateChain(state.identity, deviceId, state.certificates, domain)
 }
 
 /** Create one revision against the exact authority view loaded by this profile. */
@@ -1001,8 +1020,7 @@ export async function createDeviceRevocation(
   if (state.identity.personId !== profile.identity.personId ||
       state.identity.publicKey !== profile.identity.publicKey || deviceId === signerId ||
       !state.certificates.some(value => canonicalizeJson(value) === canonicalizeJson(profile.certificate)) ||
-      !state.certificates.some(value => value.payload.deviceId === deviceId) ||
-      await isChainRevoked(signerId, state.revokedDeviceIds, state.certificates)) {
+      !state.byDevice.has(deviceId) || state.blockedDeviceIds.has(signerId)) {
     throw new Error("Current Identity device cannot revoke this device")
   }
   const signer = state.certificates.find(value => value.payload.deviceId === signerId)
@@ -1013,7 +1031,7 @@ export async function createDeviceRevocation(
   if (canonicalizeJson(currentProfile) !== canonicalizeJson(validatedProfile)) {
     throw new Error("Identity profile history contains revoked device operations")
   }
-  const subtree = await identityDeviceDescendants(deviceId, state.certificates)
+  const subtree = certificateDescendants(deviceId, state.certificates, state.byHash)
   const profileOperationHashes: Record<string, string[]> = {}
   const operations = currentProfile.operations.filter(operation => subtree.has(operation.signed.payload.deviceId))
     .sort((left, right) => left.signed.payload.counter - right.signed.payload.counter)
@@ -1045,34 +1063,21 @@ export async function createDeviceRevocation(
   return record
 }
 
-async function isChainRevoked(deviceId: string, revoked: ReadonlySet<string>, certificates: readonly DeviceCertificate[]): Promise<boolean> {
-  const byHash = new Map<string, DeviceCertificate>()
-  for (const certificate of certificates) byHash.set(await certificateHash(certificate), certificate)
-  let current = certificates.find(certificate => certificate.payload.deviceId === deviceId)
-  const seen = new Set<string>()
-  while (current) {
-    const currentId = current.payload.deviceId
-    if (revoked.has(currentId) || seen.has(currentId)) return true
-    seen.add(currentId)
-    const issuerHash = current.payload.issuerCertificateHash
-    if (issuerHash === null) return false
-    current = byHash.get(issuerHash)
-  }
-  return true
+export async function identityDeviceDescendants(rootId: string, certificates: readonly DeviceCertificate[]): Promise<Set<string>> {
+  return certificateDescendants(rootId, certificates, await indexCertificateHashes(certificates))
 }
 
-export async function identityDeviceDescendants(rootId: string, certificates: readonly DeviceCertificate[]): Promise<Set<string>> {
+function certificateDescendants(rootId: string, certificates: readonly DeviceCertificate[],
+  byHash: ReadonlyMap<string, DeviceCertificate>): Set<string> {
   const subtree = new Set<string>()
   for (const certificate of certificates) {
-    if (await isCertificateDescendant(certificate, rootId, certificates)) subtree.add(certificate.payload.deviceId)
+    if (isCertificateDescendant(certificate, rootId, byHash)) subtree.add(certificate.payload.deviceId)
   }
   return subtree
 }
 
-async function isCertificateDescendant(certificate: DeviceCertificate, rootId: string,
-  certificates: readonly DeviceCertificate[]): Promise<boolean> {
-  const byHash = new Map<string, DeviceCertificate>()
-  for (const item of certificates) byHash.set(await certificateHash(item), item)
+function isCertificateDescendant(certificate: DeviceCertificate, rootId: string,
+  byHash: ReadonlyMap<string, DeviceCertificate>): boolean {
   let current: DeviceCertificate | undefined = certificate
   const seen = new Set<string>()
   while (current) {
@@ -1083,19 +1088,6 @@ async function isCertificateDescendant(certificate: DeviceCertificate, rootId: s
     const issuerHash = current.payload.issuerCertificateHash
     if (issuerHash === null) return false
     current = byHash.get(issuerHash)
-  }
-  return false
-}
-
-async function activeManagementDevices(identity: PublicIdentity, certificates: readonly DeviceCertificate[],
-  revoked: ReadonlySet<string>, domain: string): Promise<boolean> {
-  for (const certificate of certificates) {
-    if (certificate.payload.canEnrollDevices && !await isChainRevoked(certificate.payload.deviceId, revoked, certificates)) {
-      try {
-        await verifyDeviceCertificateChain(identity, certificate.payload.deviceId, Array.from(certificates), domain)
-        return true
-      } catch { /* Invalid certificates do not count as management authorities. */ }
-    }
   }
   return false
 }

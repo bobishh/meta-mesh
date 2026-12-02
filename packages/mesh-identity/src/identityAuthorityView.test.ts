@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { createRecoverableIdentity, createIdentityAuthorityView, createIdentityManagerAuthorityView, createLocalRootIdentityAuthorityView, verifyIdentityAuthorityView,
   mergeIdentityAuthorityViews, authorizeIdentityDataDevice, authorizeIdentityDevice, verifyIdentityDeviceAuthority, signEnvelope,
   createDeviceRevocation, type DeviceCertificate, type LocalProfile } from "./index"
@@ -56,7 +56,13 @@ describe("portable Identity authority view", () => {
       emptyIdentityProfileState(owner.identity.personId))
     const verified = await verifyIdentityAuthorityView(JSON.parse(JSON.stringify(first)))
 
-    await expect(authorizeIdentityDataDevice(verified, app.device.deviceId)).resolves.toBe(app.device.publicKey)
+    const verify = vi.spyOn(crypto.subtle, "verify")
+    try {
+      verified.certificates.find(certificate => certificate.payload.deviceId === app.device.deviceId)!.payload.devicePublicKey = owner.device.publicKey
+      await expect(authorizeIdentityDataDevice(verified, app.device.deviceId)).resolves.toBe(app.device.publicKey)
+      expect(verify).not.toHaveBeenCalled()
+    } finally { verify.mockRestore() }
+    await expect(authorizeIdentityDataDevice(verified, app.device.deviceId, "another-domain")).rejects.toThrow(/certificate/i)
     const deviceAuthority = await verifyIdentityDeviceAuthority(owner.identity,
       { certificates, revocations: [] })
     await expect(authorizeIdentityDevice(deviceAuthority, app.device.deviceId)).rejects.toThrow(/management authority/i)
