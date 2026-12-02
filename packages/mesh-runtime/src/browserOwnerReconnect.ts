@@ -9,7 +9,7 @@ import {
   encodeOwnerReconnectMessage, ownerReconnectApprovalIntent, ownerReconnectAuthenticatedPeer, verifyOwnerReconnectHistoryRequest,
   verifyOwnerReconnectHistoryResponse, verifyOwnerReconnectOffer, verifyOwnerReconnectReceipt,
   type OwnerReconnectApproval, type OwnerReconnectChallenge, type OwnerReconnectHistoryOperation,
-  type OwnerReconnectHistoryReader,
+  type OwnerReconnectHistoryReader, type OwnerReconnectHistoryRequest, type OwnerReconnectHistoryResponse,
   type OwnerReconnectAuthenticatedPeer,
   type OwnerReconnectOffer, type OwnerReconnectReceipt,
   type OwnerReconnectSession, type OwnerReconnectSourceState, type VerifiedOwnerReconnectWorkspace,
