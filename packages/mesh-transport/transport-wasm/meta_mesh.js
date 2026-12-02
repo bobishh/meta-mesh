@@ -5173,12 +5173,15 @@ export class WasmVerifiedHistoryPreparation {
      * @param {number} history_epoch
      * @param {Uint8Array} control_json
      * @param {any} authorization_json_raw
+     * @param {string | null} [legacy_entity_map]
      * @returns {WasmVerifiedHistoryArchiveCapture}
      */
-    captureOriginals(history_epoch, control_json, authorization_json_raw) {
+    captureOriginals(history_epoch, control_json, authorization_json_raw, legacy_entity_map) {
         const ptr0 = passArray8ToWasm0(control_json, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.wasmverifiedhistorypreparation_captureOriginals(this.__wbg_ptr, history_epoch, ptr0, len0, authorization_json_raw);
+        var ptr1 = isLikeNone(legacy_entity_map) ? 0 : passStringToWasm0(legacy_entity_map, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len1 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmverifiedhistorypreparation_captureOriginals(this.__wbg_ptr, history_epoch, ptr0, len0, authorization_json_raw, ptr1, len1);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -5363,9 +5366,10 @@ export class WasmVerifiedReceivedHistoryBaseline {
      * @param {string} change_hash
      * @param {Map<any, any>} objects
      * @param {Function} ensure_current
+     * @param {string | null} [legacy_entity_map]
      * @returns {any}
      */
-    readArchivedEntityVersion(scope_id, key_epoch, content_key, entity_id, change_hash, objects, ensure_current) {
+    readArchivedEntityVersion(scope_id, key_epoch, content_key, entity_id, change_hash, objects, ensure_current, legacy_entity_map) {
         const ptr0 = passStringToWasm0(scope_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ptr1 = passArray8ToWasm0(content_key, wasm.__wbindgen_malloc);
@@ -5374,7 +5378,9 @@ export class WasmVerifiedReceivedHistoryBaseline {
         const len2 = WASM_VECTOR_LEN;
         const ptr3 = passStringToWasm0(change_hash, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len3 = WASM_VECTOR_LEN;
-        const ret = wasm.wasmverifiedreceivedhistorybaseline_readArchivedEntityVersion(this.__wbg_ptr, ptr0, len0, key_epoch, ptr1, len1, ptr2, len2, ptr3, len3, objects, ensure_current);
+        var ptr4 = isLikeNone(legacy_entity_map) ? 0 : passStringToWasm0(legacy_entity_map, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len4 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmverifiedreceivedhistorybaseline_readArchivedEntityVersion(this.__wbg_ptr, ptr0, len0, key_epoch, ptr1, len1, ptr2, len2, ptr3, len3, objects, ensure_current, ptr4, len4);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -5385,14 +5391,17 @@ export class WasmVerifiedReceivedHistoryBaseline {
      * @param {string} change_hash
      * @param {Map<any, any>} objects
      * @param {Function} ensure_current
+     * @param {string | null} [legacy_entity_map]
      * @returns {any}
      */
-    readArchivedPeerEntityVersion(entity_id, change_hash, objects, ensure_current) {
+    readArchivedPeerEntityVersion(entity_id, change_hash, objects, ensure_current, legacy_entity_map) {
         const ptr0 = passStringToWasm0(entity_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ptr1 = passStringToWasm0(change_hash, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len1 = WASM_VECTOR_LEN;
-        const ret = wasm.wasmverifiedreceivedhistorybaseline_readArchivedPeerEntityVersion(this.__wbg_ptr, ptr0, len0, ptr1, len1, objects, ensure_current);
+        var ptr2 = isLikeNone(legacy_entity_map) ? 0 : passStringToWasm0(legacy_entity_map, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len2 = WASM_VECTOR_LEN;
+        const ret = wasm.wasmverifiedreceivedhistorybaseline_readArchivedPeerEntityVersion(this.__wbg_ptr, ptr0, len0, ptr1, len1, objects, ensure_current, ptr2, len2);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }

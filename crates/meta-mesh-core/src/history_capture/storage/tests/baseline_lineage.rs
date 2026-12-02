@@ -517,19 +517,19 @@ fn given_archived_entity_versions_when_reading_one_then_verify_exact_dependency_
         &proposal.payload().device_id, HISTORY_BASELINE_DOMAIN);
     let received = crate::history_baseline::verify_received_owner_attested_history_baseline(&signed, rebase.document(), &scope,
         coverage.authority(), &trusted, None, &mut reader).unwrap();
-    let selected = crate::history_capture::read_archived_entity_version(&received, &scope, "item-1", &admitted_hash, &mut reader).unwrap();
+    let selected = crate::history_capture::read_archived_entity_version(&received, &scope, "item-1", &admitted_hash, &mut reader, None).unwrap();
     assert_eq!(selected.change_hash, admitted_hash);
     assert!(matches!(selected.observation, crate::causal_admission::CausalAdmissionStatus::Admitted { .. }));
     assert_eq!(selected.original_authorizations.len(), 1);
     let mut reconstructed = AutoCommit::load(&selected.document).unwrap();
     assert_eq!(reconstructed.get_heads()[0].to_string(), admitted_hash);
     assert_eq!(automerge::Change::from_bytes(selected.original_change).unwrap().hash().to_string(), admitted_hash);
-    let quarantined = crate::history_capture::read_archived_entity_version(&received, &scope, "item-1", &quarantined_hash, &mut reader).unwrap();
+    let quarantined = crate::history_capture::read_archived_entity_version(&received, &scope, "item-1", &quarantined_hash, &mut reader, None).unwrap();
     assert!(matches!(quarantined.observation, crate::causal_admission::CausalAdmissionStatus::Quarantined { .. }));
     assert!(quarantined.original_authorizations.is_empty());
-    assert!(crate::history_capture::read_archived_entity_version(&received, &scope, "different-item", &admitted_hash, &mut reader).is_err());
+    assert!(crate::history_capture::read_archived_entity_version(&received, &scope, "different-item", &admitted_hash, &mut reader, None).is_err());
     reader.revoke_after_download = true;
-    assert!(crate::history_capture::read_archived_entity_version(&received, &scope, "item-1", &admitted_hash, &mut reader).is_err());
+    assert!(crate::history_capture::read_archived_entity_version(&received, &scope, "item-1", &admitted_hash, &mut reader, None).is_err());
 }
 
 #[test]
@@ -543,7 +543,8 @@ fn given_imported_item_without_transaction_metadata_when_reading_archived_versio
     document.put(&item, "title", "Original imported item").unwrap();
     document.commit_with(CommitOptions::default().with_time(10));
     let hash = document.get_heads()[0].to_string();
-    let capture = capture_source(source_with_document(source, document), 1, None);
+    let capture = capture_source(source_with_document(source, document), 1, None)
+        .with_legacy_entity_map(Some("entities".into())).unwrap();
     let mut objects = Objects::default();
     let catalogue = capture.write_catalogue(&mut objects).unwrap();
     let fixture = json!({"catalogue":catalogue,"objects":objects.0});
@@ -559,12 +560,13 @@ fn given_imported_item_without_transaction_metadata_when_reading_archived_versio
         &proposal.payload().device_id, HISTORY_BASELINE_DOMAIN);
     let received = crate::history_baseline::verify_received_owner_attested_history_baseline(&signed, rebase.document(), &scope,
         coverage.authority(), &trusted, None, &mut reader).unwrap();
-    let selected = crate::history_capture::read_archived_entity_version(&received, &scope, "legacy-item", &hash, &mut reader).unwrap();
+    assert!(crate::history_capture::read_archived_entity_version(&received, &scope, "legacy-item", &hash, &mut reader, None).is_err());
+    let selected = crate::history_capture::read_archived_entity_version(&received, &scope, "legacy-item", &hash, &mut reader, Some("entities")).unwrap();
     let document = AutoCommit::load(&selected.document).unwrap();
     let entities = document.get(ROOT, "entities").unwrap().unwrap().1;
     let item = document.get(&entities, "legacy-item").unwrap().unwrap().1;
     assert_eq!(document.get(&item, "title").unwrap().unwrap().0.as_str(), Some("Original imported item"));
-    assert!(crate::history_capture::read_archived_entity_version(&received, &scope, "unrelated-item", &hash, &mut reader).is_err());
+    assert!(crate::history_capture::read_archived_entity_version(&received, &scope, "unrelated-item", &hash, &mut reader, Some("entities")).is_err());
 }
 
 #[test]

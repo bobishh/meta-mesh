@@ -237,21 +237,24 @@ impl WasmVerifiedReceivedHistoryBaseline {
     /// Verify one original entity version against this opaque baseline's signed archive, never a host root flag.
     #[wasm_bindgen(js_name = readArchivedEntityVersion)]
     pub fn read_archived_entity_version(&self, scope_id: &str, key_epoch: f64, content_key: &[u8], entity_id: &str,
-        change_hash: &str, objects: Map, ensure_current: Function) -> Result<JsValue, JsValue> {
+        change_hash: &str, objects: Map, ensure_current: Function, legacy_entity_map: Option<String>) -> Result<JsValue, JsValue> {
         if content_key.len() != 32 || objects.size() > 1_048_576 { return Err(js_error("Selected archived history exceeds its scope or object bounds")); }
         let mut key = [0u8; 32]; key.copy_from_slice(content_key);
         let scope = meta_mesh_core::history_archive_crypto::HistoryArchiveEncryptionScope {
             scope_id: scope_id.into(), key_epoch: unsigned_integer(key_epoch, "Invalid selected history key epoch")?, key };
         let mut reader = WasmHistoryArchiveReader { objects, ensure_current, bytes_read: 0, object_count: 0 };
-        let version = meta_mesh_core::history_capture::read_archived_entity_version(&self.inner, &scope, entity_id, change_hash, &mut reader).map_err(js_error)?;
+        let version = meta_mesh_core::history_capture::read_archived_entity_version(&self.inner, &scope, entity_id, change_hash,
+            &mut reader, legacy_entity_map.as_deref()).map_err(js_error)?;
         to_value(&version)
     }
     #[wasm_bindgen(js_name = readArchivedPeerEntityVersion)]
-    pub fn read_archived_peer_entity_version(&self, entity_id: &str, change_hash: &str, objects: Map, ensure_current: Function) -> Result<JsValue, JsValue> {
+    pub fn read_archived_peer_entity_version(&self, entity_id: &str, change_hash: &str, objects: Map, ensure_current: Function,
+        legacy_entity_map: Option<String>) -> Result<JsValue, JsValue> {
         if objects.size() > 1_048_576 { return Err(js_error("Selected peer history object set exceeds limit")); }
         let mut reader = WasmPlaintextHistoryReader { objects, retained: Map::new(), ensure_current,
             bytes_read: 0, object_count: 0, maximum_bytes: MAX_WASM_HISTORY_CAPTURE_BYTES, maximum_objects: 1_048_576 };
-        to_value(&meta_mesh_core::history_capture::read_archived_peer_entity_version(&self.inner, entity_id, change_hash, &mut reader).map_err(js_error)?)
+        to_value(&meta_mesh_core::history_capture::read_archived_peer_entity_version(&self.inner, entity_id, change_hash,
+            &mut reader, legacy_entity_map.as_deref()).map_err(js_error)?)
     }
 
     #[wasm_bindgen(js_name = verifyPreviousBaseline)]
@@ -289,12 +292,14 @@ impl WasmVerifiedHistoryPreparation {
         history_epoch: f64,
         control_json: &[u8],
         authorization_json_raw: JsValue,
+        legacy_entity_map: Option<String>,
     ) -> Result<WasmVerifiedHistoryArchiveCapture, JsValue> {
         let authorization_json: Vec<Vec<u8>> = from_value(authorization_json_raw)?;
         let preparation = self.inner.take().ok_or_else(|| js_error("History preparation was already consumed"))?;
         let capture = meta_mesh_core::history_capture::capture_workspace_history(preparation,
             unsigned_integer(history_epoch, "Invalid history archive epoch")?,
             meta_mesh_core::history_capture::HistoryOriginalEvidence { control_json: control_json.to_vec(), authorization_json })
+            .and_then(|capture| capture.with_legacy_entity_map(legacy_entity_map))
             .map_err(js_error)?;
         Ok(WasmVerifiedHistoryArchiveCapture { inner: capture })
     }

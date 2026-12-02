@@ -49,20 +49,21 @@ fn entries(context: &HistoryArchiveTreeContext, root: &HistoryArchiveIndexRoot, 
 /// Verify original bytes and bounded dependency closure under the signed catalogue, preserving its original observation.
 /// This never authorizes the old change anew; restoring is a separate fresh command under current rights.
 pub fn read_archived_entity_version(basis: &VerifiedReceivedHistoryBaseline, scope: &HistoryArchiveEncryptionScope,
-    entity_id: &str, hash: &str, reader: &mut impl HistoryArchiveEncryptedReader) -> Result<VerifiedArchivedEntityVersion, String> {
+    entity_id: &str, hash: &str, reader: &mut impl HistoryArchiveEncryptedReader, legacy_entity_map: Option<&str>) -> Result<VerifiedArchivedEntityVersion, String> {
     let payload = &basis.envelope().payload;
     let (storage, locator_root) = payload.storage_binding()?;
     if scope.scope_id != storage.authority.scope_id || scope.key_epoch != storage.key_epoch {
         return Err("Selected history version differs from its verified scope".into());
     }
-    read_from_source(basis, entity_id, hash, &mut EncryptedSource { reader, scope, locator_root })
+    read_from_source(basis, entity_id, hash, &mut EncryptedSource { reader, scope, locator_root }, legacy_entity_map)
 }
 pub fn read_archived_peer_entity_version(basis: &VerifiedReceivedHistoryBaseline, entity_id: &str, hash: &str,
-    reader: &mut impl super::HistoryArchivePlaintextReader) -> Result<VerifiedArchivedEntityVersion, String> {
-    read_from_source(basis, entity_id, hash, &mut PlaintextSource { reader })
+    reader: &mut impl super::HistoryArchivePlaintextReader, legacy_entity_map: Option<&str>) -> Result<VerifiedArchivedEntityVersion, String> {
+    read_from_source(basis, entity_id, hash, &mut PlaintextSource { reader }, legacy_entity_map)
 }
 fn read_from_source(basis: &VerifiedReceivedHistoryBaseline, entity_id: &str, hash: &str,
-    reader: &mut impl HistoryArchiveSource) -> Result<VerifiedArchivedEntityVersion, String> {
+    reader: &mut impl HistoryArchiveSource, legacy_entity_map: Option<&str>) -> Result<VerifiedArchivedEntityVersion, String> {
+    super::validate_legacy_entity_map(legacy_entity_map)?;
     let mut bounded = source::BoundedSource::new(reader, 512 * 1024 * 1024, 1_048_576);
     let reader = &mut bounded;
     super::history_entity_index_id(entity_id)?;
@@ -130,7 +131,8 @@ fn read_from_source(basis: &VerifiedReceivedHistoryBaseline, entity_id: &str, ha
     let selected_hash = ChangeHash::from_str(hash).map_err(|_| "Invalid selected change hash")?;
     if document.get_heads() != vec![selected_hash] { return Err("Selected history dependencies are missing or contain unrelated heads".into()); }
     let original = Change::from_bytes(original_change.clone()).map_err(|_| "Selected original change is invalid")?;
-    let metadata = super::catalogue::archive_change_metadata(&mut document, &original)?.ok_or("Selected original has no derivable entity membership")?;
+    let metadata = super::catalogue::archive_change_metadata(&mut document, &original, legacy_entity_map)?
+        .ok_or("Selected original has no derivable entity membership")?;
     if !metadata.entity_ids.iter().any(|value| value == entity_id) || captured.metadata.as_ref() != Some(&metadata) {
         return Err("Selected change does not belong to this entity index".into());
     }

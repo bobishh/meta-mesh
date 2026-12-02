@@ -34,9 +34,17 @@ pub struct VerifiedHistoryArchiveCapture {
     history_epoch: u64,
     originals: HistoryOriginalEvidence,
     capture_revision: String,
+    legacy_entity_map: Option<String>,
 }
 
 impl VerifiedHistoryArchiveCapture {
+    /// Derive search metadata for unsigned legacy changes under an application-owned root map.
+    pub fn with_legacy_entity_map(mut self, field: Option<String>) -> Result<Self, String> {
+        validate_legacy_entity_map(field.as_deref())?;
+        self.legacy_entity_map = field;
+        Ok(self)
+    }
+
     pub fn preparation(&self) -> &VerifiedHistoryPreparation {
         &self.preparation
     }
@@ -106,7 +114,15 @@ pub fn capture_workspace_history(
         history_epoch,
         originals,
         capture_revision: URL_SAFE_NO_PAD.encode(digest.finalize()),
+        legacy_entity_map: None,
     })
+}
+
+fn validate_legacy_entity_map(field: Option<&str>) -> Result<(), String> {
+    if field.is_some_and(|field| field.is_empty() || field.len() > 1024 || field.contains('\0')) {
+        return Err("Invalid application history root map".into());
+    }
+    Ok(())
 }
 
 /// Helper for callers constructing the original control container. Individual

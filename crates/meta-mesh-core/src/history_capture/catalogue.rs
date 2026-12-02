@@ -102,8 +102,9 @@ pub(super) fn change_metadata(change: &Change) -> Option<HistoryCapturedChangeMe
 }
 
 /// Legacy metadata is a lookup aid derived from exact causal views, never an author claim.
-pub(super) fn archive_change_metadata(raw: &mut AutoCommit, change: &Change) -> Result<Option<HistoryCapturedChangeMetadata>, String> {
+pub(super) fn archive_change_metadata(raw: &mut AutoCommit, change: &Change, legacy_entity_map: Option<&str>) -> Result<Option<HistoryCapturedChangeMetadata>, String> {
     if let Some(metadata) = change_metadata(change) { return Ok(Some(metadata)); }
+    let Some(field) = legacy_entity_map else { return Ok(None); };
     if change.deps().iter().any(|hash| raw.get_change_by_hash(hash).is_none()) { return Ok(None); }
     let mut replay;
     let view = if raw.get_change_by_hash(&change.hash()).is_some() { raw } else {
@@ -114,7 +115,7 @@ pub(super) fn archive_change_metadata(raw: &mut AutoCommit, change: &Change) -> 
     let after = [change.hash()];
     let mut entities = BTreeSet::new();
     for patch in view.diff(change.deps(), &after) {
-        if matches!(patch.path.first(), Some((_, Prop::Map(key))) if key == "entities") {
+        if matches!(patch.path.first(), Some((_, Prop::Map(key))) if key == field) {
             if let Some((_, Prop::Map(id))) = patch.path.get(1) {
                 entities.insert(id.clone());
             } else {
@@ -125,10 +126,10 @@ pub(super) fn archive_change_metadata(raw: &mut AutoCommit, change: &Change) -> 
                 }
             }
         } else if patch.path.is_empty() && matches!(&patch.action,
-            PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } if key == "entities") {
+            PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } if key == field) {
             // Replacing/removing the whole entity map affects both the old and new keys.
             for frontier in [change.deps(), after.as_slice()] {
-                if let Some((_, map)) = view.get_at(ROOT, "entities", frontier).map_err(|_| "Legacy entity map view is unavailable")? {
+                if let Some((_, map)) = view.get_at(ROOT, field, frontier).map_err(|_| "Legacy entity map view is unavailable")? {
                     entities.extend(view.keys_at(&map, frontier));
                 }
             }
@@ -252,7 +253,7 @@ impl VerifiedHistoryArchiveCapture {
                 admission_revision: self.preparation.admission_revision().into(),
                 authority_revision: self.preparation.authority_digest().into(),
                 capture_revision: self.capture_revision.clone(),
-                metadata: archive_change_metadata(&mut document, change)?,
+                metadata: archive_change_metadata(&mut document, change, self.legacy_entity_map.as_deref())?,
             };
             let captured_id = record(writer, &context, &captured)?;
             index.push(format!("change/{hash}"), captured_id.clone(), writer)?;

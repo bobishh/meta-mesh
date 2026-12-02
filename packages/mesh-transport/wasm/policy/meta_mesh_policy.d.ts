@@ -474,7 +474,7 @@ export class WasmVerifiedHistoryPreparation {
     /**
      * Freeze original JSON bytes against the Native-prepared typed history.
      */
-    captureOriginals(history_epoch: number, control_json: Uint8Array, authorization_json_raw: any): WasmVerifiedHistoryArchiveCapture;
+    captureOriginals(history_epoch: number, control_json: Uint8Array, authorization_json_raw: any, legacy_entity_map?: string | null): WasmVerifiedHistoryArchiveCapture;
 }
 
 export class WasmVerifiedHistoryRebase {
@@ -518,8 +518,8 @@ export class WasmVerifiedReceivedHistoryBaseline {
     /**
      * Verify one original entity version against this opaque baseline's signed archive, never a host root flag.
      */
-    readArchivedEntityVersion(scope_id: string, key_epoch: number, content_key: Uint8Array, entity_id: string, change_hash: string, objects: Map<any, any>, ensure_current: Function): any;
-    readArchivedPeerEntityVersion(entity_id: string, change_hash: string, objects: Map<any, any>, ensure_current: Function): any;
+    readArchivedEntityVersion(scope_id: string, key_epoch: number, content_key: Uint8Array, entity_id: string, change_hash: string, objects: Map<any, any>, ensure_current: Function, legacy_entity_map?: string | null): any;
+    readArchivedPeerEntityVersion(entity_id: string, change_hash: string, objects: Map<any, any>, ensure_current: Function, legacy_entity_map?: string | null): any;
     storageVerification(): string;
     /**
      * Acknowledge only byte-exact originals already retained by this signed archive.
@@ -887,7 +887,7 @@ export interface InitOutput {
     readonly wasmverifiedhistorybaselineattestation_document: (a: number) => [number, number];
     readonly wasmverifiedhistorybaselineattestation_envelope: (a: number) => [number, number, number];
     readonly wasmverifiedhistorybaselineattestation_originalJson: (a: number) => [number, number];
-    readonly wasmverifiedhistorypreparation_captureOriginals: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
+    readonly wasmverifiedhistorypreparation_captureOriginals: (a: number, b: number, c: number, d: number, e: any, f: number, g: number) => [number, number, number];
     readonly wasmverifiedhistoryrebase_document: (a: number) => [number, number];
     readonly wasmverifiedhistoryrebase_stateDigest: (a: number) => [number, number];
     readonly wasmverifiedhistoryrebase_transitionId: (a: number) => [number, number];
@@ -900,8 +900,8 @@ export interface InitOutput {
     readonly wasmverifiedreceivedhistorybaseline_owner: (a: number) => [number, number, number];
     readonly wasmverifiedreceivedhistorybaseline_plaintextObjects: (a: number) => any;
     readonly wasmverifiedreceivedhistorybaseline_proposalParent: (a: number) => number;
-    readonly wasmverifiedreceivedhistorybaseline_readArchivedEntityVersion: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: any, l: any) => [number, number, number];
-    readonly wasmverifiedreceivedhistorybaseline_readArchivedPeerEntityVersion: (a: number, b: number, c: number, d: number, e: number, f: any, g: any) => [number, number, number];
+    readonly wasmverifiedreceivedhistorybaseline_readArchivedEntityVersion: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: any, l: any, m: number, n: number) => [number, number, number];
+    readonly wasmverifiedreceivedhistorybaseline_readArchivedPeerEntityVersion: (a: number, b: number, c: number, d: number, e: number, f: any, g: any, h: number, i: number) => [number, number, number];
     readonly wasmverifiedreceivedhistorybaseline_storageVerification: (a: number) => [number, number];
     readonly wasmverifiedreceivedhistorybaseline_verifyArchivedSnapshot: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: any, j: any) => [number, number];
     readonly wasmverifiedreceivedhistorybaseline_verifyPreviousBaseline: (a: number, b: number) => [number, number];

@@ -586,11 +586,11 @@ fn given_signed_entity_metadata_when_capturing_then_index_original_versions_newe
 }
 
 #[test]
-fn given_imported_changes_without_metadata_when_capturing_then_index_actual_entity_creation_edit_and_deletion_as_imported() {
+fn given_imported_changes_without_metadata_when_capturing_then_index_the_application_records_as_imported() {
     use automerge::{ObjType, ReadDoc, transaction::CommitOptions};
     let mut f = fixture();
     let mut document = AutoCommit::load(&f.source.snapshot.document).unwrap();
-    let entities = document.put_object(ROOT, "entities", ObjType::Map).unwrap();
+    let entities = document.put_object(ROOT, "records", ObjType::Map).unwrap();
     let item = document.put_object(&entities, "legacy-item", ObjType::Map).unwrap();
     document.put(&item, "title", "Imported first title").unwrap();
     document.commit_with(CommitOptions::default().with_time(10));
@@ -605,7 +605,8 @@ fn given_imported_changes_without_metadata_when_capturing_then_index_actual_enti
     f.source.snapshot.document = document.save();
     f.source.records.push(proof(&f.source.snapshot.genesis_owner, &f.signer, &f.device_seed, vec![created.clone(), edited.clone(), deleted.clone()]));
     let original = originals(&f.source);
-    let capture = capture_workspace_history(prepare_workspace_history(f.source, f.signer).unwrap(), 1, original).unwrap();
+    let capture = capture_workspace_history(prepare_workspace_history(f.source, f.signer).unwrap(), 1, original)
+        .unwrap().with_legacy_entity_map(Some("records".into())).unwrap();
     let mut store = Store::default();
     let catalogue = capture.write_catalogue(&mut store).unwrap();
     let roots = entries(&store, &catalogue.context, &catalogue.root).into_iter().collect::<BTreeMap<_, _>>();
