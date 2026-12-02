@@ -933,7 +933,11 @@ export class PeerStore {
 
   async listWorkspaceCredentials(): Promise<WorkspaceMeshCredential[]> {
     return this.runTx([STORE_NODE], "readonly", async tx => {
-      const records = await promisifyRequest<Array<{ key: string; credential?: WorkspaceMeshCredential }>>(tx.objectStore(STORE_NODE).getAll())
+      // The node store also contains instance keys and pending transfers.
+      // ";" is the next UTF-16 code unit after ":", so every workspace suffix is included.
+      const range = IDBKeyRange.bound(WORKSPACE_CREDENTIAL_PREFIX, "workspace;", false, true)
+      const records = await promisifyRequest<Array<{ key: string; credential?: WorkspaceMeshCredential }>>(
+        tx.objectStore(STORE_NODE).getAll(range))
       const result: WorkspaceMeshCredential[] = []
       for (const record of records) {
         if (!record.key.startsWith(WORKSPACE_CREDENTIAL_PREFIX) || !record.credential) continue

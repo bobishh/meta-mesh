@@ -1,12 +1,26 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { IDBDatabase, IDBFactory, IDBObjectStore } from "fake-indexeddb"
+import { IDBDatabase, IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb"
 import { PeerStore, STORE_AUTHORITY, STORE_NODE, type WorkspaceMeshCredential } from "./index"
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 const credential = (workspaceId: string): WorkspaceMeshCredential => ({ version: 1, workspaceId,
   ownerPersonId: "owner", ownerPublicKey: "owner-key", ownerCertificates: [], transportSecret: "secret",
   epoch: 1, updatedAt: "2026-10-28T00:00:00.000Z" })
+
+it("Given unrelated node records share the store, when enumerating workspace credentials, then IndexedDB only returns credentials", async () => {
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange)
+  const store = new PeerStore("credential-enumeration", new IDBFactory())
+  await store.putWorkspaceCredential(credential("board-a"))
+  await store.putWorkspaceCredential(credential("\uffff-tail"))
+  await store.getOrCreateInstanceNodeSecret("slot-0")
+  await store.nextInstanceAdvertisementSequence("slot-0")
+  const getAll = vi.spyOn(IDBObjectStore.prototype, "getAll")
+  expect((await store.listWorkspaceCredentials()).map(value => value.workspaceId)).toEqual(expect.arrayContaining(["board-a", "\uffff-tail"]))
+  expect(getAll.mock.results[0]?.value.result.map((record: { key: string }) => record.key)).toEqual([
+    "workspace:board-a", "workspace:\uffff-tail",
+  ])
+})
 
 it("Given a concurrent credential and authority replacement, when reading selected board authorization, then one readonly transaction returns coherent pairs", async () => {
   const store = new PeerStore(`authorization-snapshot-${crypto.randomUUID()}`, new IDBFactory())
