@@ -5,7 +5,7 @@ import { meshRustRuntime } from "@meta-uber/mesh-replication/runtime"
 import { createWorkspaceGrant, createWorkspaceRevocation } from "./index"
 
 type Status = { type: "admitted"; role: string } | { type: "quarantined" | "pending"; reason: string }
-type Plan = { decisions: Array<{ hash: string; status: Status }>; authorizedDocument: number[] }
+type Plan = { decisions: Array<{ hash: string; status: Status }>; authorizedDocument: Uint8Array }
 type Board = { id: string; ownerPersonId: string; title: string }
 const authority = (person: LocalProfile) => ({ personId: person.identity.personId,
   publicKey: person.identity.publicKey, certificates: [person.certificate] })
@@ -46,6 +46,8 @@ describe("causal admission through actual WASM", () => {
     const input = { records: [f.editorProof, f.genesisProof], snapshot: f.snapshot, nowMs: 0 }
     const full = state.evaluateCausalAdmission(input) as Plan
     const extension = state.evaluateCausalAdmissionExtension(baseDocument, base.decisions, input)
+    expect(base.authorizedDocument).toEqual(baseDocument)
+    expect(full.authorizedDocument).toEqual(Automerge.save(f.edited))
     expect(extension.reusedChanges).toBe(1)
     expect(extension.evaluatedChanges).toBe(1)
     expect(extension.plan).toEqual(full)
@@ -62,7 +64,7 @@ describe("causal admission through actual WASM", () => {
       snapshot: { ...f.snapshot, document: Array.from(Automerge.save(next)) }, nowMs: 0,
     }) as Plan
     expect(plan.decisions.every(d => d.status.type === "admitted")).toBe(true)
-    expect(Automerge.load<Board>(new Uint8Array(plan.authorizedDocument)).title).toBe("Later authorized title")
+    expect(Automerge.load<Board>(plan.authorizedDocument).title).toBe("Later authorized title")
   })
 
   it("Given previously accepted edit, when revocation arrives, then view retracts edit while raw bytes stay", async () => {
@@ -75,7 +77,7 @@ describe("causal admission through actual WASM", () => {
     const revocation = await createWorkspaceRevocation(f.alice, f.base.id, f.bob.identity.personId, 2, Automerge.getHeads(f.base))
     const after = evaluate([revocation])
     expect(after.decisions.find(d => d.hash === f.editHash)?.status.type).toBe("quarantined")
-    const view = Automerge.load<Board>(new Uint8Array(after.authorizedDocument))
+    const view = Automerge.load<Board>(after.authorizedDocument)
     expect(view.title).toBe("Original")
     expect(f.edited.title).toBe("Offline draft")
     expect(evaluate([revocation], 0).decisions).toEqual(evaluate([revocation], 9_999_999_999_999).decisions)

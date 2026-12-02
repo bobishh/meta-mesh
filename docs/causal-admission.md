@@ -15,7 +15,8 @@ changes, allowing a missing-dependency change to remain explicit. Dependencies,
 hashes and transaction metadata come from those bytes rather than a host graph.
 
 Output contains sorted per-hash `decisions`, `verifiedAuthorizations`, and
-`authorizedDocument` bytes. An admitted change requires authorized dependencies.
+`authorizedDocument` bytes. Browser WASM returns the document as a `Uint8Array`.
+An admitted change requires authorized dependencies.
 A missing, pending or quarantined dependency makes its descendant pending.
 Once dependencies are admitted, missing or incompatible write authority makes
 the change quarantined. Both statuses are reconsidered when evidence changes.
@@ -43,6 +44,11 @@ changes outside that frontier leave the authorized projection even if a replica
 accepted them before learning about revocation. Raw history remains evidence.
 A renewed grant permits new commands; it cannot approve an old signature merely
 by being attached to the same hash.
+
+An application can use `verify_scoped_workspace_grant` with its own automation
+scope type. MetaMesh checks the workspace, participant and owner signature before
+calling the application's scope validator. The application still decides which
+operations are authorized by its current policy.
 
 New editor transactions include `authorityGrantHash` in their Automerge message:
 base64url SHA-256 of the canonical JSON of the complete signed grant envelope.

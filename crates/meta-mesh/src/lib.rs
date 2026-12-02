@@ -12,8 +12,6 @@ pub mod node;
 pub mod pairing;
 pub mod runtime;
 pub mod session_lifecycle;
-#[cfg(target_family = "wasm")]
-pub mod state;
 
 pub use blobs::{BlobDescriptor, BlobEngine, ParsedTicket, WasmBlobEngine};
 pub use gossip::{GossipEngine, GossipPacket, WasmGossipEngine};
@@ -38,9 +36,6 @@ pub use invitation::WasmInvitations;
 pub use node::{
     BrowserAcceptor, BrowserConnection, BrowserNode, BrowserStream, start_browser_node,
 };
-#[cfg(target_family = "wasm")]
-pub use state::{WasmDeviceRouteCatalog, WasmMeshAuthenticatedSessions, WasmStateCore};
-
 use wasm_bindgen::prelude::*;
 
 #[cfg(target_family = "wasm")]

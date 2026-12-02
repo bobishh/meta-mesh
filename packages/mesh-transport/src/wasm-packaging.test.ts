@@ -21,6 +21,9 @@ describe("WASM package boundary", () => {
 
     expect("BrowserNode" in policyModule).toBe(false)
     expect("BrowserNode" in transportModule).toBe(true)
+    expect("WasmStateCore" in policyModule).toBe(true)
+    expect("WasmStateCore" in transportModule).toBe(false)
+    expect("WasmMeshAuthenticatedSessions" in transportModule).toBe(false)
     const codec = new policyModule.WasmPairingCodec()
     const frame = codec.encode("mesh-handshake-request", "shared-secret", new Uint8Array([1, 2, 3]))
     expect(codec.inspect(frame)).toMatchObject({ type: "mesh-handshake-request", secret: "shared-secret" })

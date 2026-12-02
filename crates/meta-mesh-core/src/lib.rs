@@ -81,13 +81,13 @@ pub use authorization::{
     AUTOMATION_SERVICE_CREDENTIAL_DOMAIN, AuthorizedWorkspaceChange, AutomationCredentialBinding, AutomationGrantColumns,
     AutomationGrantScope, AutomationMembershipBinding, AutomationOperationBinding, AutomationOperationEvidence, AutomationOperationKind,
     AutomationServiceBinding, AutomationServiceCredential,
-    AutomationServiceCredentialPayload, IncomingWorkspaceChangeAuthorization,
+    AutomationServiceCredentialPayload, IncomingWorkspaceChangeAuthorization, ScopedWorkspaceGrantPayload,
     WorkspaceChangeAuthorization, WorkspaceChangeAuthorizationPayload,
     WorkspaceDeviceRevocationEvidence, WorkspaceGrant, WorkspaceGrantPayload, WorkspaceRole,
     WorkspaceWriteAuthorizationSnapshot, admit_workspace_change_authorization,
     admit_workspace_change_authorizations, verify_automation_service_approval,
     verify_automation_operation_evidence, verify_automation_service_credential,
-    verify_device_signed_envelope, verify_workspace_grant,
+    verify_device_signed_envelope, verify_scoped_workspace_grant, verify_workspace_grant,
 };
 pub use automerge::{
     AutomergeSyncEngine, AutomergeSyncFrame, AutomergeSyncResult, DEFAULT_MAX_AUTOMERGE_FRAME_BYTES,

@@ -38,9 +38,6 @@ export type IrohModule = {
   WasmPairingCodec?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmPairingCodec
   WasmWorkspaceJoinHandshake?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmWorkspaceJoinHandshake
   WasmWorkspaceJoinHandoff?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmWorkspaceJoinHandoff
-  WasmStateCore?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmStateCore
-  WasmVerifiedReceivedHistoryBaseline?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmVerifiedReceivedHistoryBaseline
-  WasmDeviceRouteCatalog?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmDeviceRouteCatalog
   WasmAutomergeSyncEngine?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmAutomergeSyncEngine
   WasmAutomergeDeviceSyncFlow?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmAutomergeDeviceSyncFlow
   WasmMeshBatchDeliveryFlow?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmMeshBatchDeliveryFlow
@@ -51,7 +48,6 @@ export type IrohModule = {
   WasmLiveWorkspaceSession?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmLiveWorkspaceSession
   WasmMeshScopeRuntime?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmMeshScopeRuntime
   WasmMeshHandshakeFlow?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmMeshHandshakeFlow
-  WasmMeshAuthenticatedSessions?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmMeshAuthenticatedSessions
 }
 
 export type MeshIngressBudgetProfile = {

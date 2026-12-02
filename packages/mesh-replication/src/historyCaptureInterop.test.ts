@@ -92,14 +92,14 @@ it("Given the complete Native catalogue, when original source is reconstructed a
     pending.push(Array.from(bytes))
   }
   const plan = meshRustRuntime().state.evaluateCausalAdmission({ snapshot: { ...JSON.parse(decoder.decode(control)), document: Array.from(document) }, records: proofs, pendingChangeBytes: pending, nowMs: 0 }) as {
-    decisions: Array<{ hash: string; status: CapturedChange["observation"] }>; authorizedDocument: number[]
+    decisions: Array<{ hash: string; status: CapturedChange["observation"] }>; authorizedDocument: Uint8Array
   }
   expect(plan.decisions).toHaveLength(fixture.catalogue.changeCount)
   for (const decision of plan.decisions) {
     const captured = await reference(store, `change/${decision.hash}`) as CapturedChange
     expect(captured.observation).toEqual(decision.status)
   }
-  const admitted = Automerge.load<{ title: string }>(new Uint8Array(plan.authorizedDocument))
+  const admitted = Automerge.load<{ title: string }>(plan.authorizedDocument)
   try { expect(String(admitted.title)).toBe("Native admitted original") } finally { Automerge.free(admitted) }
 })
 

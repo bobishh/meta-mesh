@@ -663,30 +663,30 @@ impl WasmStateCore {
     #[wasm_bindgen(js_name = evaluateCausalAdmission)]
     pub fn evaluate_causal_admission(raw: JsValue) -> Result<JsValue, JsValue> {
         let input = strict_causal_input(raw)?;
-        to_value(
-            &meta_mesh_core::causal_admission::evaluate_causal_admission(input)
-                .map_err(js_error)?,
-        )
+        let mut plan = meta_mesh_core::causal_admission::evaluate_causal_admission(input)
+            .map_err(js_error)?;
+        let document = std::mem::take(&mut plan.authorized_document);
+        let value = to_value(&plan)?;
+        set_authorized_document(&value, &document)?;
+        Ok(value)
     }
 
     #[wasm_bindgen(js_name = evaluateCausalAdmissionFromFrontier)]
     pub fn evaluate_causal_admission_from_frontier(frontier: JsValue, raw: JsValue) -> Result<JsValue, JsValue> {
         let frontier = strict_protocol_value(frontier)?;
         let input = strict_causal_input(raw)?;
-        let mut result = meta_mesh_core::causal_admission::evaluate_causal_admission_from_frontier(frontier, input).map_err(js_error)?;
-        let document = std::mem::take(&mut result.plan.authorized_document);
-        let value = to_value(&result)?;
-        let plan = js_sys::Reflect::get(&value, &JsValue::from_str("plan"))?;
-        let bytes = js_sys::Uint8Array::from(document.as_slice());
-        js_sys::Reflect::set(&plan, &JsValue::from_str("authorizedDocument"), bytes.as_ref())?;
-        Ok(value)
+        let extension = meta_mesh_core::causal_admission::evaluate_causal_admission_from_frontier(frontier, input)
+            .map_err(js_error)?;
+        causal_extension_to_value(extension)
     }
 
     #[wasm_bindgen(js_name = evaluateCausalAdmissionExtension)]
     pub fn evaluate_causal_admission_extension(base_document: &[u8], trusted_decisions: JsValue, raw: JsValue) -> Result<JsValue, JsValue> {
         let decisions: Vec<meta_mesh_core::causal_admission::CausalAdmissionDecision> = strict_protocol_value(trusted_decisions)?;
         let input = strict_causal_input(raw)?;
-        to_value(&meta_mesh_core::causal_admission::evaluate_causal_admission_extension(base_document, decisions, input).map_err(js_error)?)
+        let extension = meta_mesh_core::causal_admission::evaluate_causal_admission_extension(base_document, decisions, input)
+            .map_err(js_error)?;
+        causal_extension_to_value(extension)
     }
 
     #[wasm_bindgen(js_name = validateAuthoredAutomationChange)]
@@ -1959,6 +1959,22 @@ fn optional_strict_protocol_value<T: serde::de::DeserializeOwned>(
 
 fn from_value<T: serde::de::DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
     serde_wasm_bindgen::from_value(value).map_err(js_error)
+}
+
+fn causal_extension_to_value(
+    mut extension: meta_mesh_core::causal_admission::CausalAdmissionExtension,
+) -> Result<JsValue, JsValue> {
+    let document = std::mem::take(&mut extension.plan.authorized_document);
+    let value = to_value(&extension)?;
+    let plan = js_sys::Reflect::get(&value, &JsValue::from_str("plan"))?;
+    set_authorized_document(&plan, &document)?;
+    Ok(value)
+}
+
+fn set_authorized_document(plan: &JsValue, document: &[u8]) -> Result<(), JsValue> {
+    let bytes = Uint8Array::from(document);
+    js_sys::Reflect::set(plan, &JsValue::from_str("authorizedDocument"), bytes.as_ref())?;
+    Ok(())
 }
 
 fn optional_value<T: serde::de::DeserializeOwned>(value: JsValue) -> Result<Option<T>, JsValue> {

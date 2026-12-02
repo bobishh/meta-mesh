@@ -125,7 +125,8 @@ fn valid_automation_definition_id(value: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceGrantPayload {
+#[serde(bound(deserialize = "Scope: Deserialize<'de>"))]
+pub struct ScopedWorkspaceGrantPayload<Scope> {
     pub kind: String,
     pub version: u8,
     pub grant_id: String,
@@ -137,16 +138,17 @@ pub struct WorkspaceGrantPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_epoch: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub automation: Option<AutomationGrantScope>,
+    pub automation: Option<Scope>,
 }
 
-impl WorkspaceGrantPayload {
+impl<Scope> ScopedWorkspaceGrantPayload<Scope> {
     pub fn effective_access_epoch(&self) -> u64 {
         self.access_epoch.unwrap_or(1)
     }
 }
 
-pub type WorkspaceGrant = SignedEnvelope<WorkspaceGrantPayload>;
+pub type WorkspaceGrantPayload = ScopedWorkspaceGrantPayload<AutomationGrantScope>;
+pub type WorkspaceGrant<Scope = AutomationGrantScope> = SignedEnvelope<ScopedWorkspaceGrantPayload<Scope>>;
 
 pub const AUTOMATION_SERVICE_CREDENTIAL_DOMAIN: &str = "MESH-AUTOMATION-SERVICE/1";
 const AUTOMATION_CREDENTIAL_MAX_LIFETIME_MS: u64 = 5 * 60 * 1000;
@@ -1383,6 +1385,42 @@ fn verify_owner_issued_workspace_grant(
     owner_certificates: &[DeviceCertificate],
 ) -> Result<WorkspaceRole, String> {
     let payload = &grant.payload;
+    verify_workspace_grant_binding(payload, workspace_id, member_person_id)?;
+    match (payload.role, payload.automation.as_ref()) {
+        (WorkspaceRole::Automation, Some(scope)) => scope.validate()?,
+        (WorkspaceRole::Automation, None) | (_, Some(_)) => {
+            return Err("Invalid workspace grant role and scope".to_string());
+        }
+        (_, None) => {}
+    }
+    verify_workspace_grant_signature(grant, owner, owner_certificates)?;
+    Ok(payload.role)
+}
+
+/// Verify an owner-signed automation grant before handing its scope to the
+/// application policy. The application still decides which actions it allows.
+pub fn verify_scoped_workspace_grant<Scope: Serialize>(
+    grant: &WorkspaceGrant<Scope>,
+    workspace_id: &str,
+    member_person_id: &str,
+    owner: &PublicIdentity,
+    owner_certificates: &[DeviceCertificate],
+    validate_scope: impl FnOnce(&Scope) -> Result<(), String>,
+) -> Result<(), String> {
+    let payload = &grant.payload;
+    verify_workspace_grant_binding(payload, workspace_id, member_person_id)?;
+    let (WorkspaceRole::Automation, Some(scope)) = (payload.role, &payload.automation) else {
+        return Err("Invalid workspace grant role and scope".into());
+    };
+    verify_workspace_grant_signature(grant, owner, owner_certificates)?;
+    validate_scope(scope)
+}
+
+fn verify_workspace_grant_binding<Scope>(
+    payload: &ScopedWorkspaceGrantPayload<Scope>,
+    workspace_id: &str,
+    member_person_id: &str,
+) -> Result<(), String> {
     if payload.kind != "workspace-grant"
         || payload.version != 1
         || payload.workspace_id != workspace_id
@@ -1392,20 +1430,21 @@ fn verify_owner_issued_workspace_grant(
     {
         return Err("Invalid workspace grant".to_string());
     }
-    match (payload.role, payload.automation.as_ref()) {
-        (WorkspaceRole::Automation, Some(scope)) => scope.validate()?,
-        (WorkspaceRole::Automation, None) | (_, Some(_)) => {
-            return Err("Invalid workspace grant role and scope".to_string());
-        }
-        (_, None) => {}
-    }
+    Ok(())
+}
+
+fn verify_workspace_grant_signature<Scope: Serialize>(
+    grant: &WorkspaceGrant<Scope>,
+    owner: &PublicIdentity,
+    owner_certificates: &[DeviceCertificate],
+) -> Result<(), String> {
     if owner.person_id != public_key_id(&owner.public_key)? {
         return Err("Invalid workspace owner".to_string());
     }
     // Legacy invitations used the identity root key while labeling the envelope
     // with the active device id. Root verification stays first for wire parity.
     if verify_signed_envelope(grant, &owner.public_key, DEFAULT_SIGNATURE_DOMAIN)? {
-        return Ok(payload.role);
+        return Ok(());
     }
     let signer_key = verify_device_certificate_chain(
         owner,
@@ -1415,7 +1454,7 @@ fn verify_owner_issued_workspace_grant(
     )
     .map_err(|_| "Invalid workspace grant signature".to_string())?;
     if verify_signed_envelope(grant, &signer_key, DEFAULT_SIGNATURE_DOMAIN)? {
-        Ok(payload.role)
+        Ok(())
     } else {
         Err("Invalid workspace grant signature".to_string())
     }
@@ -2618,6 +2657,54 @@ mod tests {
         let decoded: WorkspaceGrantPayload = serde_json::from_value(raw).unwrap();
         assert_eq!(decoded.access_epoch, Some(1));
         assert_eq!(serde_json::to_value(decoded).unwrap()["accessEpoch"], 1);
+    }
+
+    #[test]
+    fn owner_signed_automation_scope_can_be_validated_by_an_independent_application() {
+        #[derive(Serialize, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct InventoryScope {
+            dataset_id: String,
+            action: String,
+        }
+
+        let seed = [91; 32];
+        let (owner, _, _, certificates) = authority(seed, [92; 32]);
+        let owner = PublicIdentity {
+            person_id: owner.person_id,
+            public_key: owner.public_key,
+            display_name: "Inventory owner".into(),
+        };
+        let signed = sign_json_envelope(&seed, serde_json::json!({
+            "kind": "workspace-grant", "version": 1, "grantId": "inventory-grant",
+            "workspaceId": "inventory", "personId": "inventory-participant", "role": "automation",
+            "automation": { "datasetId": "warehouse", "action": "verify-stock" },
+        }), &owner.person_id, DEFAULT_SIGNATURE_DOMAIN).unwrap();
+        let mut grant: WorkspaceGrant<InventoryScope> =
+            serde_json::from_value(serde_json::to_value(signed).unwrap()).unwrap();
+
+        let evaluate = |scope: &InventoryScope| {
+            if scope.dataset_id == "warehouse" && scope.action == "verify-stock" {
+                Ok(())
+            } else {
+                Err("Inventory action is not allowed".into())
+            }
+        };
+        assert!(verify_scoped_workspace_grant(
+            &grant, "inventory", "inventory-participant", &owner, &certificates, evaluate,
+        ).is_ok());
+        assert!(verify_scoped_workspace_grant(
+            &grant, "inventory", "inventory-participant", &owner, &certificates,
+            |_| Err("Inventory policy rejected a write scope".into()),
+        ).is_err());
+        assert!(verify_scoped_workspace_grant(
+            &grant, "other-workspace", "inventory-participant", &owner, &certificates, evaluate,
+        ).is_err());
+        grant.payload.automation.as_mut().unwrap().action = "delete-stock".into();
+        assert!(verify_scoped_workspace_grant(
+            &grant, "inventory", "inventory-participant", &owner, &certificates,
+            |_| panic!("Only signed scope data may reach the application policy"),
+        ).is_err());
     }
 
     #[test]

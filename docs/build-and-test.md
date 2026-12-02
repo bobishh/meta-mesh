@@ -22,7 +22,12 @@ The native and mobile crates use separate workspace manifests. See the [Verify w
 | `@meta-uber/mesh-transport/wasm` | Policy, identity, pairing, Automerge, and runtime state machines from `meta-mesh-policy` | Before local policy reads |
 | `@meta-uber/mesh-transport/transport-wasm` | `BrowserNode`, gossip, and blobs from the browser WebRTC transport adapter | When starting network work |
 
-The policy crate has no Iroh or WebRTC dependency. The transport entry point shares one in-flight initialization across callers and allows a retry after failure. Synchronous initialization rejects while asynchronous initialization is pending. Existing direct-path consumers can still find the original `wasm/meta_mesh.js` files. Use package entry points for new clients.
+The policy crate has no Iroh or WebRTC dependency. Import admission and authenticated
+session verification from the policy entry point. The transport entry point shares
+one in-flight initialization across callers and allows a retry after failure.
+Synchronous initialization rejects while asynchronous initialization is pending.
+Existing direct-path consumers can still find the original `wasm/meta_mesh.js` files.
+Use package entry points for new clients.
 
 Install LLVM and LLD with WASM support, then rebuild both artifacts and check their public API.
 
