@@ -101,13 +101,37 @@ pub(super) fn change_metadata(change: &Change) -> Option<HistoryCapturedChangeMe
         message: (message.len() <= 16 * 1024).then(|| message.to_owned()), imported: false, })
 }
 
+fn may_touch_legacy_entities(raw: &AutoCommit, change: &Change, field: &str) -> bool {
+    use automerge::legacy::{Key, ObjectId};
+
+    if change.len() > 32_768 {
+        return true;
+    }
+    change.decode().operations.iter().any(|operation| match &operation.obj {
+        ObjectId::Root => !matches!(&operation.key, Key::Map(key) if key != field),
+        ObjectId::Id(id) => {
+            let Ok(object) = raw.import_obj(&format!("{}@{}", id.counter(), id.actor())) else {
+                return true;
+            };
+            // An object's creation path stays fixed, including for overwritten
+            // or deleted values. Visibility is only needed for a real entity diff.
+            raw.parents(&object).ok().and_then(Iterator::last).is_none_or(|parent| {
+                parent.obj != ROOT || !matches!(parent.prop, Prop::Map(key) if key != field)
+            })
+        }
+    })
+}
+
 /// Legacy metadata is a lookup aid derived from exact causal views, never an author claim.
 pub(super) fn archive_change_metadata(raw: &mut AutoCommit, change: &Change, legacy_entity_map: Option<&str>) -> Result<Option<HistoryCapturedChangeMetadata>, String> {
     if let Some(metadata) = change_metadata(change) { return Ok(Some(metadata)); }
     let Some(field) = legacy_entity_map else { return Ok(None); };
-    if change.deps().iter().any(|hash| raw.get_change_by_hash(hash).is_none()) { return Ok(None); }
+    if change.deps().iter().any(|hash| raw.get_change_meta_by_hash(hash).is_none()) { return Ok(None); }
     let mut replay;
-    let view = if raw.get_change_by_hash(&change.hash()).is_some() { raw } else {
+    let view = if raw.get_change_meta_by_hash(&change.hash()).is_some() {
+        if !may_touch_legacy_entities(raw, change, field) { return Ok(None); }
+        raw
+    } else {
         replay = raw.fork_at(change.deps()).map_err(|_| "Legacy history dependency view is unavailable")?;
         replay.apply_changes(vec![change.clone()]).map_err(|_| "Legacy history change cannot be reconstructed")?;
         &mut replay
@@ -141,6 +165,36 @@ pub(super) fn archive_change_metadata(raw: &mut AutoCommit, change: &Change, leg
     let message = change.message().filter(|message| message.len() <= 16 * 1024).map(str::to_owned);
     Ok(Some(HistoryCapturedChangeMetadata { time: change.timestamp(), actor: change.actor_id().to_hex_string(),
         action: "change".into(), entity_ids: entities.into_iter().collect(), person_id: None, device_id: None, message, imported: true }))
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_entity_scan_skips_overwritten_root_text_and_keeps_hidden_card_paths() {
+    use automerge::{ObjType, transaction::Transactable};
+
+    let mut doc = AutoCommit::new();
+    let title = doc.put_object(ROOT, "title", ObjType::Text).unwrap();
+    doc.splice_text(&title, 0, 0, "Initial title").unwrap();
+    let entities = doc.put_object(ROOT, "entities", ObjType::Map).unwrap();
+    let item = doc.put_object(&entities, "card-1", ObjType::Map).unwrap();
+    doc.commit();
+    doc.splice_text(&title, 0, 0, "Updated ").unwrap();
+    let title_change = doc.commit().unwrap();
+    doc.put(&item, "title", "Changed card").unwrap();
+    let card_change = doc.commit().unwrap();
+    doc.delete(ROOT, "title").unwrap();
+    doc.delete(ROOT, "entities").unwrap();
+    let delete_change = doc.commit().unwrap();
+
+    let title_change = doc.get_change_by_hash(&title_change).unwrap();
+    let card_change = doc.get_change_by_hash(&card_change).unwrap();
+    let delete_change = doc.get_change_by_hash(&delete_change).unwrap();
+    assert!(!may_touch_legacy_entities(&doc, &title_change, "entities"));
+    assert!(archive_change_metadata(&mut doc, &title_change, Some("entities")).unwrap().is_none());
+    assert!(may_touch_legacy_entities(&doc, &card_change, "entities"));
+    assert_eq!(archive_change_metadata(&mut doc, &card_change, Some("entities")).unwrap().unwrap().entity_ids, ["card-1"]);
+    assert!(may_touch_legacy_entities(&doc, &delete_change, "entities"));
+    assert_eq!(archive_change_metadata(&mut doc, &delete_change, Some("entities")).unwrap().unwrap().entity_ids, ["card-1"]);
 }
 
 impl VerifiedHistoryArchiveCapture {
