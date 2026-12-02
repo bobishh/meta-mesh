@@ -46,7 +46,7 @@ export async function createWorkspaceGrant(
   role: "owner" | "editor" | "visitor",
   accessEpoch = 1,
   signing?: WorkspaceRecordSigner,
-): Promise<WorkspaceGrant> {
+): Promise<WorkspaceGrant<never>> {
   if (role !== "owner" && role !== "editor" && role !== "visitor") {
     throw new TypeError("Use an explicit scoped automation grant for automation access")
   }
@@ -58,7 +58,7 @@ export async function createWorkspaceGrant(
     personId,
     role,
     accessEpoch,
-  }, signing) as WorkspaceGrant
+  }, signing)
 }
 
 export const MAX_PEER_ADVERTISEMENT_SIZE = 65536 // 64 KiB
