@@ -283,6 +283,7 @@ impl VerifiedReceivedHistoryBaseline {
     /// The compact basis root is trusted only because this handle verified its
     /// Owner attestation and independent scope anchor; every subsequent change
     /// still needs its ordinary signed authorization and causal dependencies.
+    #[cfg(feature = "tincanban-policy")]
     pub fn admit_tail(
         &self,
         input: crate::causal_admission::CausalAdmissionInput,

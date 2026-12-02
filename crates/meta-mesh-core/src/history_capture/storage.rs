@@ -506,5 +506,5 @@ impl<R: HistoryArchiveEncryptedReader> HistoryArchiveWriter for StorageVerifier<
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tincanban-policy"))]
 mod tests;

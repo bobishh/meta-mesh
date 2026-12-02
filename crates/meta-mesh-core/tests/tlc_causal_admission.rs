@@ -1,3 +1,5 @@
+#![cfg(feature = "tincanban-policy")]
+
 use std::{
     collections::{HashMap, HashSet},
     fs,

@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-meta-mesh-core = { path = "../meta-mesh-core", features = ["wasm"] }
+meta-mesh-core = { path = "../meta-mesh-core", default-features = false, features = ["wasm", "tincanban-policy"] }
 wasm-bindgen = "=0.2.118"
 js-sys = "0.3"
 serde = { version = "1.0", features = ["derive"] }

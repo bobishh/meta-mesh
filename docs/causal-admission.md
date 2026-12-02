@@ -61,6 +61,11 @@ Tincanban's compatibility entry points select its historical content rules
 for the full document, retained frontier, and restored tail. The shared
 evaluator checks signed provenance and builds the admitted projection for
 both the compatibility adapter and native application policies.
+Native applications that supply their own policy can depend on
+`meta-mesh-core` with `default-features = false` to omit the
+`tincanban-policy` compatibility adapter. The published browser policy
+explicitly enables the adapter and continues to support Tincanban's archive
+policy IDs.
 
 An application can use `verify_scoped_workspace_grant` with its own automation
 scope type. MetaMesh checks the workspace, participant and owner signature before

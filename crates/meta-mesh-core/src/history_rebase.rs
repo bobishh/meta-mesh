@@ -126,5 +126,5 @@ pub fn history_current_state_digest(document: &[u8]) -> Result<String, String> {
     Ok(state::walk(&source, None)?.0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tincanban-policy"))]
 mod tests;

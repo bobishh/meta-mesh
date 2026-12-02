@@ -1,6 +1,8 @@
 use super::*;
 use automerge::{ActorId, AutoCommit, ROOT, transaction::Transactable};
+#[cfg(feature = "tincanban-policy")]
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+#[cfg(feature = "tincanban-policy")]
 use serde_json::{Value, json};
 
 struct Fixture {
@@ -122,6 +124,7 @@ fn given_former_owner_removing_own_device_after_transfer_when_validating_then_pr
 }
 
 #[test]
+#[cfg(feature = "tincanban-policy")]
 fn given_native_history_control_cases_when_exporting_interop_fixture_then_match_native_policy() {
     let mut cases: Vec<(String, WorkspaceWriteAuthorizationSnapshot, bool)> = Vec::new();
 

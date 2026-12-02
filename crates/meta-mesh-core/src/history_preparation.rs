@@ -2,11 +2,13 @@
 use crate::{
     DEFAULT_SIGNATURE_DOMAIN, DeviceCertificate, PublicIdentity, WorkspaceAuthority,
     causal_admission::{
-        CAUSAL_ADMISSION_POLICY_ID, CausalAdmissionInput, CausalAdmissionPlan, CausalContentChange,
-        evaluate_causal_admission, evaluate_causal_admission_with_policy,
+        CausalAdmissionInput, CausalAdmissionPlan, CausalContentChange,
+        evaluate_causal_admission_with_policy,
     },
     certificate_hash, verify_device_certificate_chain,
 };
+#[cfg(feature = "tincanban-policy")]
+use crate::causal_admission::{CAUSAL_ADMISSION_POLICY_ID, evaluate_causal_admission};
 use automerge::AutoCommit;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -68,6 +70,7 @@ impl VerifiedHistoryPreparation {
     }
 }
 
+#[cfg(feature = "tincanban-policy")]
 pub fn prepare_workspace_history(
     source: CausalAdmissionInput,
     signer: HistoryPreparationSigner,
@@ -100,6 +103,7 @@ pub fn prepare_workspace_history_with_policy(
 /// Prepare a new bounded history capture from a Native-verified compact basis.
 /// The basis handle admits the ordinary signed tail; the host cannot turn the
 /// compact document into a synthetic genesis or claim its own admission.
+#[cfg(feature = "tincanban-policy")]
 pub fn prepare_workspace_history_from_basis(
     source: CausalAdmissionInput,
     signer: HistoryPreparationSigner,
@@ -291,5 +295,5 @@ fn source_revision_for_policy(
     Ok(URL_SAFE_NO_PAD.encode(digest.finalize()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tincanban-policy"))]
 mod tests;

@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-meta-mesh-core = { path = "../meta-mesh-core" }
+meta-mesh-core = { path = "../meta-mesh-core", default-features = false }
 bytes = "1.12"
 blake3 = "1.8"
 futures-lite = "2"

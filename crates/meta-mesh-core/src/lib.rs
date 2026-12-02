@@ -101,6 +101,7 @@ pub use bundle_reuse::{BundleReuseInput, can_reuse_member_bundle};
 pub use catalog::{
     MeshCatalog, merge_verified_peer_catalog, validate_mesh_catalog, validate_mesh_catalog_at,
 };
+#[cfg(feature = "tincanban-policy")]
 pub use causal_admission::{
     validate_automation_board_transition, validate_automation_board_transitions,
 };

@@ -105,6 +105,8 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.118 --locked
       - run: npm ci
       - run: cargo test --workspace
+      - name: Verify the native core without the Tincanban compatibility policy
+        run: cargo test --locked -p meta-mesh-core --no-default-features
       - run: cargo test --manifest-path crates/meta-mesh-native/Cargo.toml
       - run: cargo test --manifest-path crates/meta-mesh-mobile/Cargo.toml
       - name: Verify generated Swift and Kotlin bindings

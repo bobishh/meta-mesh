@@ -5,7 +5,17 @@ edition = "2024"
 publish = false
 
 [features]
+default = ["tincanban-policy"]
+tincanban-policy = []
 wasm = ["automerge/wasm"]
+
+[[example]]
+name = "history_archive_verify"
+required-features = ["tincanban-policy"]
+
+[[example]]
+name = "history_capture_fixture"
+required-features = ["tincanban-policy"]
 
 [dependencies]
 aes-gcm = "0.10"

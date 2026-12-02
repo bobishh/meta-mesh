@@ -15,13 +15,16 @@ use sha2::{Digest, Sha256};
 
 use crate::{IncomingWorkspaceChangeAuthorization, WorkspaceRole, WorkspaceWriteAuthorizationSnapshot};
 
+#[cfg(feature = "tincanban-policy")]
 mod tincanban_policy;
 
+#[cfg(feature = "tincanban-policy")]
 pub use tincanban_policy::{CAUSAL_ADMISSION_POLICY_ID, evaluate_causal_admission, evaluate_causal_admission_extension,
     evaluate_causal_admission_from_frontier, validate_authored_automation_change,
     validate_automation_board_transition, validate_automation_board_transitions};
+#[cfg(feature = "tincanban-policy")]
 pub(crate) use tincanban_policy::evaluate_legacy_tail;
-#[cfg(test)]
+#[cfg(all(test, feature = "tincanban-policy"))]
 use tincanban_policy::{application_source_change_may_touch, automation_change_allowed,
     change_may_rebind_workspace_entities, projected_item_has_parent_conflict, safe_created_root_path_objects, valid_avatar_data};
 
@@ -185,6 +188,30 @@ impl AdmissionContent for ApplicationContent<'_> {
 /// Admit workspace membership writes under application-owned content rules.
 /// Signatures, grant binding, revocation and causality are always checked by
 /// MetaMesh. Scoped Automation writes require a separate policy.
+///
+/// ```
+/// use meta_mesh_core::causal_admission::{
+///     CausalAdmissionInput, CausalAdmissionPlan, evaluate_causal_admission_with_policy,
+/// };
+///
+/// fn evaluate(input: CausalAdmissionInput) -> Result<CausalAdmissionPlan, String> {
+///     evaluate_causal_admission_with_policy(input, |mut change| {
+///         let (_, after) = change.roots()?;
+///         match after.as_ref() {
+///             automerge::hydrate::Value::Map(map) if map.get("title").is_some() => Ok(()),
+///             _ => Err("A notebook requires a title".into()),
+///         }
+///     })
+/// }
+/// ```
+#[cfg_attr(not(feature = "tincanban-policy"), doc = r#"
+The legacy board evaluator is unavailable when the application builds the
+SDK without its compatibility feature.
+
+```compile_fail
+use meta_mesh_core::causal_admission::evaluate_causal_admission;
+```
+"#)]
 pub fn evaluate_causal_admission_with_policy(
     input: CausalAdmissionInput,
     mut policy: impl FnMut(CausalContentChange<'_>) -> Result<(), String>,
@@ -192,6 +219,7 @@ pub fn evaluate_causal_admission_with_policy(
     evaluate_causal_admission_inner(input, None, None, &mut ApplicationContent(&mut policy))
 }
 
+#[cfg(feature = "tincanban-policy")]
 fn evaluate_extension(
     base_document: &[u8],
     decisions: Vec<CausalAdmissionDecision>,
@@ -225,6 +253,7 @@ fn evaluate_extension(
     })
 }
 
+#[cfg(feature = "tincanban-policy")]
 fn evaluate_from_frontier(
     frontier: VerifiedAdmissionFrontier,
     input: CausalAdmissionInput,
@@ -255,6 +284,7 @@ fn extension_not_applicable(reason: &str) -> String {
     format!("Causal admission extension is not applicable: {reason}")
 }
 
+#[cfg(feature = "tincanban-policy")]
 fn evaluate_authored_automation_change(
     base_document: &[u8],
     input: CausalAdmissionInput,
@@ -1005,5 +1035,5 @@ fn automation_provenance_matches(
         && metadata.device_id.as_deref() == Some(record.signed.payload.device_id.as_str())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tincanban-policy"))]
 mod tests;
