@@ -1,9 +1,9 @@
+import { WasmStateCore } from "@meta-uber/mesh-transport/wasm"
 import * as Automerge from "@automerge/automerge"
 import { expect, it, vi } from "vitest"
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb"
 import { BrowserMeshStore } from "../../mesh-browser-store/src/index"
 import { canonicalizeJson, fromBase64Url, sha256Base64Url, verifyDeviceCertificateChain, verifyEnvelope } from "@meta-uber/mesh-identity"
-import { meshRustRuntime } from "./runtime"
 import { readArchiveBytes, readArchiveIndex, type ArchiveBytesReference, type ArchiveObjectStore, type ArchiveTreeContext } from "./historyArchive"
 import { createHistoryPreparationJournal, type HistoryPreparationPersistence, type HistoryPreparedObject } from "./historyPreparationJournal"
 import { openArchiveObject, type ArchiveEncryptionBinding } from "./historyArchiveCrypto"
@@ -91,7 +91,7 @@ it("Given the complete Native catalogue, when original source is reconstructed a
     expect(bytes).toEqual(fromBase64Url(fixture.originals.pending[i]))
     pending.push(Array.from(bytes))
   }
-  const plan = meshRustRuntime().state.evaluateCausalAdmission({ snapshot: { ...JSON.parse(decoder.decode(control)), document: Array.from(document) }, records: proofs, pendingChangeBytes: pending, nowMs: 0 }) as {
+  const plan = WasmStateCore.evaluateCausalAdmission({ snapshot: { ...JSON.parse(decoder.decode(control)), document: Array.from(document) }, records: proofs, pendingChangeBytes: pending, nowMs: 0 }) as {
     decisions: Array<{ hash: string; status: CapturedChange["observation"] }>; authorizedDocument: Uint8Array
   }
   expect(plan.decisions).toHaveLength(fixture.catalogue.changeCount)

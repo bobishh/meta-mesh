@@ -1,3 +1,4 @@
+import { WasmStateCore } from "@meta-uber/mesh-transport/wasm"
 import * as Automerge from "@automerge/automerge"
 import { describe, expect, it } from "vitest"
 import { BrowserIdentityStore, canonicalizeJson, createIdentityAuthorityView, emptyIdentityProfileState,
@@ -8,8 +9,13 @@ import {
   createOwnerReconnectApproval, createOwnerReconnectChallenge, createOwnerReconnectHello,
   createOwnerReconnectOffer, decodeOwnerReconnectMessage, encodeOwnerReconnectMessage,
   ownerReconnectAuthenticatedPeer, verifyOwnerReconnectOffer,
-  type OwnerReconnectOffer, type OwnerReconnectSession, type OwnerReconnectSourceState,
+  type OwnerReconnectAdmissionInput, type OwnerReconnectOffer, type OwnerReconnectSession, type OwnerReconnectSourceState,
 } from "./ownerReconnect"
+
+function admitHistory(input: OwnerReconnectAdmissionInput): boolean {
+  const plan = WasmStateCore.evaluateCausalAdmission(input) as { decisions: Array<{ status: { type: string } }> }
+  return plan.decisions.every(decision => decision.status.type === "admitted")
+}
 
 const authority = (profile: LocalProfile): WorkspaceAuthority => ({ personId: profile.identity.personId,
   publicKey: profile.identity.publicKey, certificates: [profile.certificate] })
@@ -112,12 +118,36 @@ describe("identity-authorized owner reconnect proof", () => {
     expect(Object.hasOwn(received.content, "ownerStorageProof")).toBe(false)
     expect(received.content.meshEnvelope).toEqual(f.sourceState.meshEnvelope)
     const verified = await verifyOwnerReconnectOffer({ session: f.session, hello, challenge, approval, offer: received,
-      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint" })
+      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint", admitHistory })
 
     expect(verified.workspace).toEqual(f.sourceState.workspace)
     expect(Object.hasOwn(verified, "replicaConfig")).toBe(false)
     expect(Object.hasOwn(verified, "ownerStorageProof")).toBe(false)
     expect(verified.meshEnvelope).toEqual(f.sourceState.meshEnvelope)
+  })
+
+  it("uses the receiving application's history admission before accepting a signed offer", async () => {
+    const f = await fixture()
+    const hello = await createOwnerReconnectHello({ session: f.session, profile: f.owner, authorityView: f.ownerView,
+      endpointId: "owner-ephemeral-endpoint" })
+    const challenge = await createOwnerReconnectChallenge({ session: f.session, hello, profile: f.source,
+      authorityView: f.sourceView, source: f.sourceState, sourceEndpointId: "source-endpoint" })
+    const approval = await createOwnerReconnectApproval({ session: f.session, hello, challenge, profile: f.owner,
+      authorityView: f.ownerView })
+    const offer = await createOwnerReconnectOffer({ session: f.session, hello, challenge, approval,
+      profile: f.source, authorityView: f.sourceView, source: f.sourceState, sourceEndpointId: "source-endpoint" })
+    const admissionInputs: unknown[] = []
+    await expect(verifyOwnerReconnectOffer({ session: f.session, hello, challenge, approval, offer,
+      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint",
+      admitHistory: evidence => {
+        admissionInputs.push(evidence)
+        return false
+      },
+    })).rejects.toThrow(/workspace history is not fully admitted/i)
+    expect(admissionInputs).toEqual([expect.objectContaining({
+      snapshot: expect.objectContaining({ workspaceId: f.workspaceId, document: f.sourceState.workspaceAccessSnapshot.document }),
+      records: expect.arrayContaining([expect.objectContaining({ signed: expect.any(Object) })]),
+    })])
   })
 
   it("Given a current read grant, when the source lacks a persistent mesh invitation route, then reject before approval", async () => {
@@ -217,14 +247,14 @@ describe("identity-authorized owner reconnect proof", () => {
     delete oneSidedContent.ownerStorageProof
     const oneSided = await resign(oneSidedContent)
     await expect(verifyOwnerReconnectOffer({ session: f.session, hello, challenge, approval, offer: oneSided,
-      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint" }))
+      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint", admitHistory }))
       .rejects.toThrow(/must be supplied together/i)
 
     const forgedContent = { ...offer.content, ownerStorageProof: { ...offer.content.ownerStorageProof!,
       authorization: { ...offer.content.ownerStorageProof!.authorization, signature: toBase64Url(new Uint8Array(64)) } } }
     const forged = await resign(forgedContent)
     await expect(verifyOwnerReconnectOffer({ session: f.session, hello, challenge, approval, offer: forged,
-      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint" }))
+      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint", admitHistory }))
       .rejects.toThrow(/not signed by a current owner device/i)
   })
 
@@ -246,7 +276,7 @@ describe("identity-authorized owner reconnect proof", () => {
     const offer = await createOwnerReconnectOffer({ session: f.session, hello, challenge, approval, profile: f.source,
       authorityView: f.sourceView, source: f.sourceState, sourceEndpointId: "source-endpoint" })
     const verified = await verifyOwnerReconnectOffer({ session: f.session, hello, challenge, approval, offer,
-      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint" })
+      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint", admitHistory })
 
     expect(verified).toMatchObject({ workspaceId: f.workspaceId, sourcePersonId: f.source.identity.personId,
       sourceDeviceId: f.source.device.deviceId, sourceRole: "editor" })
@@ -283,7 +313,7 @@ describe("identity-authorized owner reconnect proof", () => {
       profile: f.source, authorityView: f.sourceView, source: maliciousSource, sourceEndpointId: "source-endpoint" })
 
     await expect(verifyOwnerReconnectOffer({ session: f.session, hello, challenge, approval, offer: signedOffer,
-      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint" }))
+      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint", admitHistory }))
       .rejects.toThrow(/workspace history is not fully admitted/i)
   })
 
@@ -329,6 +359,6 @@ describe("identity-authorized owner reconnect proof", () => {
     const changed = structuredClone(offer)
     changed.content.workspace = { ...(changed.content.workspace as Record<string, unknown>), id: "another-workspace" }
     await expect(verifyOwnerReconnectOffer({ session: f.session, hello, challenge, approval, offer: changed,
-      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint" })).rejects.toThrow(/content changed/i)
+      profile: f.owner, authorityView: f.ownerView, ownerEndpointId: "owner-ephemeral-endpoint", admitHistory })).rejects.toThrow(/content changed/i)
   })
 })

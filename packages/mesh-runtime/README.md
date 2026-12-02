@@ -26,10 +26,12 @@ one ephemeral transport endpoint, invitation framing, signatures, endpoint
 bindings, expiry and candidate cleanup. An unrelated Identity is rejected before
 `readSource` and does not consume the unexpired invitation.
 
-The receiver supplies its current verified profile, an approval callback and a
-`commit(verified, history)` callback. Only an SDK-verified challenge reaches
-approval; board and storage data arrive after approval. The SDK verifies the
-source's current read grant and complete causal history independently of Rusty.
+The receiver supplies its current verified profile and the callbacks
+`approve`, `admitHistory` and `commit`. The SDK verifies the challenge
+before requesting approval. Workspace and storage data arrive after approval.
+The SDK checks the source's current read grant and binds the exact document to
+its causal evidence. The receiving application verifies and admits every change
+with its own history policy in `admitHistory`, independently of Rusty.
 Rusty config and its owner-signed storage proof may both be absent; if either is
 present, both are required and the SDK verifies their exact binding before
 invoking commit. One-sided or invalid storage data rejects. A missing storage

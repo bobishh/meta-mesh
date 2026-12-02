@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises"
-import { beforeAll, expect, it, vi } from "vitest"
+import { beforeAll, expect, expectTypeOf, it, vi } from "vitest"
 import { signEnvelope, publicKeyId, toBase64Url } from "@meta-uber/mesh-identity"
-import { initSync, WasmIdentityCrypto, WasmStateCore } from "@meta-uber/mesh-transport/wasm"
+import { initSync, WasmIdentityCrypto } from "@meta-uber/mesh-transport/wasm"
+import type { RustStateCore } from "@meta-uber/mesh-replication/runtime"
 import { emptyReplicaState, ReplicaEngine, type ReplicaState } from "@meta-uber/mesh-replication/replica-engine"
 import { readArchiveBytes, writeArchiveBytes, type ArchiveObjectStore, type ArchiveTreeContext } from "@meta-uber/mesh-replication/history-archive"
 import { openArchiveObject, sealArchiveObject } from "@meta-uber/mesh-replication/history-archive-crypto"
@@ -68,7 +69,8 @@ async function receipt(access: RustyReplicaAccess, pair: CryptoKeyPair, object: 
 }
 
 it("independent public consumer uses the actual WASM policy and roundtrips encrypted history bytes", async () => {
-  expect(WasmStateCore.causalAdmissionPolicyId()).toMatch(/^mesh-causal-admission@/)
+  expectTypeOf<Extract<keyof RustStateCore, "causalAdmissionPolicyId" | "evaluateCausalAdmission" |
+    "evaluateCausalAdmissionFromFrontier" | "evaluateCausalAdmissionExtension" | "validateAuthoredAutomationChange">>().toBeNever()
   const context: ArchiveTreeContext = { workspaceId: "workspace", historyEpoch: 1, indexId: "consumer-history" }
   const stored = new Map<string, Uint8Array>()
   const store: ArchiveObjectStore = {

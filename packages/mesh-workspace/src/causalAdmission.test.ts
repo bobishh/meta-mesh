@@ -1,7 +1,7 @@
+import { WasmStateCore } from "@meta-uber/mesh-transport/wasm"
 import * as Automerge from "@automerge/automerge"
 import { describe, expect, it } from "vitest"
 import { BrowserIdentityStore, canonicalizeJson, sha256Base64Url, signEnvelope, type LocalProfile } from "@meta-uber/mesh-identity"
-import { meshRustRuntime } from "@meta-uber/mesh-replication/runtime"
 import { createWorkspaceGrant, createWorkspaceRevocation } from "./index"
 
 type Status = { type: "admitted"; role: string } | { type: "quarantined" | "pending"; reason: string }
@@ -39,7 +39,7 @@ async function fixtures() {
 describe("causal admission through actual WASM", () => {
   it("Given a host-admitted base, when one editor change arrives, then reuse the base through the generated WASM extension ABI", async () => {
     const f = await fixtures()
-    const state = meshRustRuntime().state
+    const state = WasmStateCore
     const baseDocument = Automerge.save(f.base)
     const base = state.evaluateCausalAdmission({ records: [f.genesisProof],
       snapshot: { ...f.snapshot, document: Array.from(baseDocument) }, nowMs: 0 }) as Plan
@@ -59,7 +59,7 @@ describe("causal admission through actual WASM", () => {
       kind: "workspace-change-metadata", version: 1, personId: f.alice.identity.personId, deviceId: f.alice.device.deviceId,
     }) }, draft => { draft.title = "Later authorized title" })
     const hash = Automerge.decodeChange(Automerge.getLastLocalChange(next)!).hash
-    const plan = meshRustRuntime().state.evaluateCausalAdmission({
+    const plan = WasmStateCore.evaluateCausalAdmission({
       records: [f.genesisProof, f.editorProof, await f.proof(f.alice, hash)],
       snapshot: { ...f.snapshot, document: Array.from(Automerge.save(next)) }, nowMs: 0,
     }) as Plan
@@ -69,7 +69,7 @@ describe("causal admission through actual WASM", () => {
 
   it("Given previously accepted edit, when revocation arrives, then view retracts edit while raw bytes stay", async () => {
     const f = await fixtures()
-    const evaluate = (revocations: unknown[], nowMs = Date.now()) => meshRustRuntime().state.evaluateCausalAdmission({
+    const evaluate = (revocations: unknown[], nowMs = Date.now()) => WasmStateCore.evaluateCausalAdmission({
       records: [f.genesisProof, f.editorProof], snapshot: { ...f.snapshot, revocations }, nowMs,
     }) as Plan
     const before = evaluate([])
@@ -81,7 +81,7 @@ describe("causal admission through actual WASM", () => {
     expect(view.title).toBe("Original")
     expect(f.edited.title).toBe("Offline draft")
     expect(evaluate([revocation], 0).decisions).toEqual(evaluate([revocation], 9_999_999_999_999).decisions)
-    expect(() => meshRustRuntime().state.evaluateCausalAdmission({
+    expect(() => WasmStateCore.evaluateCausalAdmission({
       records: [f.genesisProof], snapshot: f.snapshot, nowMs: Date.now(), unexpected: true,
     })).toThrow(/unknown field/i)
   })
@@ -91,7 +91,7 @@ describe("causal admission through actual WASM", () => {
     const revocation = await createWorkspaceRevocation(f.alice, f.base.id, f.bob.identity.personId, 2, Automerge.getHeads(f.base))
     const newer = await createWorkspaceGrant(f.alice, f.base.id, f.bob.identity.personId, "editor", 3)
     const borrowedGrant = await f.proof(f.bob, f.editHash, newer)
-    const plan = meshRustRuntime().state.evaluateCausalAdmission({ records: [f.genesisProof, borrowedGrant],
+    const plan = WasmStateCore.evaluateCausalAdmission({ records: [f.genesisProof, borrowedGrant],
       snapshot: { ...f.snapshot, revocations: [revocation] }, nowMs: Date.now() }) as Plan
     expect(plan.decisions.find(d => d.hash === f.editHash)?.status.type).toBe("quarantined")
     const dependent = Automerge.change(Automerge.clone(f.edited), { message: JSON.stringify({
@@ -100,7 +100,7 @@ describe("causal admission through actual WASM", () => {
     const bytes = Automerge.getLastLocalChange(dependent)!
     const hash = Automerge.decodeChange(bytes).hash
     const dependentProof = await f.proof(f.alice, hash)
-    const missing = meshRustRuntime().state.evaluateCausalAdmission({
+    const missing = WasmStateCore.evaluateCausalAdmission({
       records: [f.genesisProof, dependentProof], snapshot: { ...f.snapshot, document: Array.from(Automerge.save(f.base)) },
       pendingChangeBytes: [Array.from(bytes)], nowMs: Date.now(),
     }) as Plan

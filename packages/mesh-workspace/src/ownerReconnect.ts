@@ -511,6 +511,16 @@ export async function createOwnerReconnectOffer(input: {
   return { envelope: envelope as OwnerReconnectOffer["envelope"], content }
 }
 
+/** Evidence bound to the authenticated offer. The receiver selects its write policy. */
+export type OwnerReconnectAdmissionInput = {
+  readonly records: readonly unknown[]
+  readonly snapshot: Readonly<Record<string, unknown>>
+  readonly nowMs: number
+}
+
+/** Return true only after verifying and admitting every change in the raw snapshot. */
+export type OwnerReconnectHistoryAdmission = (input: OwnerReconnectAdmissionInput) => boolean | Promise<boolean>
+
 export async function verifyOwnerReconnectOffer(input: {
   session: OwnerReconnectSession
   hello: OwnerReconnectHello
@@ -520,6 +530,7 @@ export async function verifyOwnerReconnectOffer(input: {
   profile: LocalProfile
   authorityView: IdentityAuthorityView
   knownWorkspaceAuthority?: unknown
+  admitHistory: OwnerReconnectHistoryAdmission
   ownerEndpointId: string
   now?: number
 }): Promise<VerifiedOwnerReconnectWorkspace> {
@@ -586,8 +597,11 @@ export async function verifyOwnerReconnectOffer(input: {
   } else if (payload.scopeId !== session.workspaceId) {
     throw new Error("Owner reconnect offer has an unexpected storage scope")
   }
-  admitOwnerRecoverySnapshot(source.workspace, source.workspaceAuthority, source.workspaceAccessSnapshot,
+  const admission = ownerRecoveryAdmissionInput(source.workspace, source.workspaceAuthority, source.workspaceAccessSnapshot,
     input.knownWorkspaceAuthority, session.workspaceId, now)
+  if (await input.admitHistory(admission) !== true) {
+    throw new Error("Owner reconnect workspace history is not fully admitted")
+  }
   return {
     workspaceId: session.workspaceId, workspace: source.workspace, workspaceAuthority: source.workspaceAuthority,
     workspaceAccessSnapshot: source.workspaceAccessSnapshot, scopeAuthoritySnapshot: source.scopeAuthoritySnapshot,
@@ -1017,8 +1031,8 @@ function validateReplicaConfig(config: OwnerReplicaConfig, workspaceId: string, 
   if (decodeBlindBytes(config.contentKey).byteLength !== 32) throw new Error("Invalid owner replica content key")
 }
 
-function admitOwnerRecoverySnapshot(workspace: unknown, proof: OwnerReconnectWorkspaceProof, snapshotValue: unknown,
-  known: unknown, workspaceId: string, now: number): void {
+function ownerRecoveryAdmissionInput(workspace: unknown, proof: OwnerReconnectWorkspaceProof, snapshotValue: unknown,
+  known: unknown, workspaceId: string, now: number): OwnerReconnectAdmissionInput {
   validateOwnerWorkspace(workspace, workspaceId, proof.authority.currentOwner.personId)
   const bundle = proof as OwnerReconnectWorkspaceProof & { authority: OwnerReconnectAuthority; records?: unknown[]; pages?: unknown[][] }
   const records = bundle.version === 1 ? bundle.records ?? [] : (bundle.pages ?? []).flat()
@@ -1033,15 +1047,10 @@ function admitOwnerRecoverySnapshot(workspace: unknown, proof: OwnerReconnectWor
   if (existing?.genesisOwner && canonicalizeJson(existing.genesisOwner) !== canonicalizeJson(bundle.authority.genesisOwner)) {
     throw new Error("Owner reconnect conflicts with known workspace genesis")
   }
-  const decisions = meshRustRuntime().state.evaluateCausalAdmission({ records,
+  return { records,
     snapshot: { ...snapshot, ownershipTransfers: bundle.authority.ownershipTransfers,
       successionClaims: bundle.authority.successionClaims, revocations: bundle.authority.revocations,
-      deviceRevocations: bundle.authority.deviceRevocations, departures: bundle.authority.departures }, nowMs: now }) as {
-    decisions: Array<{ status: { type: string } }>
-  }
-  if (decisions.decisions.some(decision => decision.status.type !== "admitted")) {
-    throw new Error("Owner reconnect workspace history is not fully admitted")
-  }
+      deviceRevocations: bundle.authority.deviceRevocations, departures: bundle.authority.departures }, nowMs: now }
 }
 
 function captureAccessSnapshot(value: unknown): unknown {

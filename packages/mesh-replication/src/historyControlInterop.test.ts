@@ -1,3 +1,4 @@
+import { WasmStateCore } from "@meta-uber/mesh-transport/wasm"
 import * as A from "@automerge/automerge"
 import { openWorkspaceControlGraph } from "./openWorkspaceHistory"
 import { expect, it, vi } from "vitest"
@@ -14,7 +15,7 @@ const cases = fixture.cases as Array<{
 
 it("Given original v2 control observations, when a v3 reader loads them, then retain original policy metadata and report the current compiled rules separately", () => {
   expect(fixture.policy).toBe("mesh-causal-admission@2")
-  expect(meshRustRuntime().state.causalAdmissionPolicyId()).toBe("mesh-causal-admission@4")
+  expect(WasmStateCore.causalAdmissionPolicyId()).toBe("mesh-causal-admission@4")
 })
 
 it.each(cases)("Given Native history control vector $name, when packaged policy WASM validates it, then match Native authorization", vector => {

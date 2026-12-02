@@ -9,7 +9,7 @@ import {
   encodeOwnerReconnectMessage, ownerReconnectApprovalIntent, ownerReconnectAuthenticatedPeer, verifyOwnerReconnectHistoryRequest,
   verifyOwnerReconnectHistoryResponse, verifyOwnerReconnectOffer, verifyOwnerReconnectReceipt,
   type OwnerReconnectApproval, type OwnerReconnectChallenge, type OwnerReconnectHistoryOperation,
-  type OwnerReconnectHistoryReader, type OwnerReconnectHistoryRequest, type OwnerReconnectHistoryResponse,
+  type OwnerReconnectHistoryAdmission, type OwnerReconnectHistoryReader, type OwnerReconnectHistoryRequest, type OwnerReconnectHistoryResponse,
   type OwnerReconnectAuthenticatedPeer,
   type OwnerReconnectOffer, type OwnerReconnectReceipt,
   type OwnerReconnectSession, type OwnerReconnectSourceState, type VerifiedOwnerReconnectWorkspace,
@@ -57,6 +57,7 @@ export type ConnectBrowserOwnerReconnectOptions = {
   authorityView: IdentityAuthorityView
   approve(request: { workspaceId: string; scopeId: string; ownerPersonId: string; sourcePersonId: string;
     sourceRole: "editor" | "visitor"; expiresAt: string }): boolean | Promise<boolean>
+  admitHistory: OwnerReconnectHistoryAdmission
   commit(workspace: VerifiedOwnerReconnectWorkspace, history: OwnerReconnectHistoryReader): void | Promise<void>
   knownWorkspaceAuthority?: unknown
   ensureCurrent?(): void | Promise<void>
@@ -154,7 +155,7 @@ export async function connectBrowserOwnerReconnect(options: ConnectBrowserOwnerR
     const offer: OwnerReconnectOffer = { envelope: header.envelope, content }
     const verified = await verifyOwnerReconnectOffer({ session, hello, challenge, approval, offer, profile: options.profile,
       authorityView: await currentView(options.profile, options.authorityView), ownerEndpointId: node.endpointId,
-      knownWorkspaceAuthority: options.knownWorkspaceAuthority })
+      knownWorkspaceAuthority: options.knownWorkspaceAuthority, admitHistory: options.admitHistory })
     const history = createHistoryReader({ options, connection, invitation, session, hello, challenge, verified,
       sourceAuthorityView: offer.envelope.payload.sourceAuthorityView })
     await ensureCurrent(options.ensureCurrent, options.signal)
