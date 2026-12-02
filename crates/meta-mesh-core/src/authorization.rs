@@ -269,6 +269,7 @@ pub struct WorkspaceWriteAuthorizationSnapshot {
     pub genesis_owner: WorkspaceAuthority,
     pub genesis_epoch: u64,
     pub expected_current_owner: WorkspaceAuthority,
+    #[cfg_attr(target_family = "wasm", serde(deserialize_with = "serde_bytes::deserialize"))]
     pub document: Vec<u8>,
     #[serde(default)]
     pub ownership_transfers: Vec<crate::WorkspaceOwnershipTransfer>,
