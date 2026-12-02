@@ -8,22 +8,17 @@ import {
 } from "@meta-uber/mesh-identity"
 import { meshRustRuntime } from "@meta-uber/mesh-replication/runtime"
 import { WasmIdentityCrypto } from "@meta-uber/mesh-transport/wasm"
-import type { AutomationMembershipGrant } from "./automationGrant"
 import { signWorkspaceRecord, workspaceSignerCertificates, type WorkspaceRecordSigner } from "./signing"
 export type { WorkspaceRecordSigner } from "./signing"
 
 export * from "./coownership"
 export * from "./ownerReconnect"
-export { createAutomationWorkspaceGrant, createAutomationMembershipGrant, createStandingAutomationWorkspaceGrant,
-  parseAutomationGrantScope, parseAutomationMembershipScope, parseStandingAutomationGrantScope,
-  type AutomationGrantScope, type AutomationMembershipGrant, type AutomationMembershipScope,
-  type AutomationWorkspaceGrantIntent, type StandingAutomationGrantScope,
-  type StandingAutomationWorkspaceGrant } from "./automationGrant"
+export { signScopedAutomationGrant, type AutomationWorkspaceGrantIntent, type ScopedAutomationGrant } from "./scopedAutomationGrant"
 export { createDelegatedCertificate } from "@meta-uber/mesh-identity"
 
 export type WorkspaceRole = "owner" | "editor" | "visitor" | "automation"
-export type WorkspaceMemberGrant = WorkspaceGrant | AutomationMembershipGrant
-export type WorkspaceGrant = SignedEnvelope<{
+export type WorkspaceMemberGrant = WorkspaceGrant
+export type WorkspaceGrant<AutomationScope = unknown> = SignedEnvelope<{
   kind: "workspace-grant"
   version: 1
   grantId: string
@@ -31,13 +26,7 @@ export type WorkspaceGrant = SignedEnvelope<{
   personId: string
   role: WorkspaceRole
   accessEpoch?: number
-  automation?: {
-    version: 1 | 2
-    boardId: string
-    columns: { lead: string; applied?: string; interview: string; rejected: string }
-    fieldIds: string[]
-    expiresAt: number
-  }
+  automation?: AutomationScope
 }>
 
 /** Capture mutable profile data without cloning opaque WebCrypto key handles. */
