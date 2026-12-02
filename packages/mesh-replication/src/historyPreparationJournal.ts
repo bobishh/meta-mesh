@@ -103,12 +103,16 @@ export function createHistoryPreparationJournal(identityInput: HistoryPreparatio
     ensureCurrent()
     return { record, digest: reference.digest }
   }
-  const existing = async (binding: ArchiveEncryptionBinding, count: number) => {
-    const id = await persistence.read(await bindingKey(binding)); ensureCurrent()
-    if (id === undefined) return undefined
-    const item = (await readObject(id, count)).record
-    if (canonicalizeJson(item.binding) !== canonicalizeJson(binding)) fail("Prepared archive binding conflict")
-    return item
+  const readBinding = async (binding: ArchiveEncryptionBinding, key: string) => {
+    const observed = (await head())!
+    const id = await persistence.read(key); ensureCurrent()
+    if (id === undefined) return { previous: observed, saved: undefined }
+    // The binding and object are committed with their head. Another writer may
+    // have published them since the first read, so validate against a later head.
+    const previous = (await head())!
+    const saved = (await readObject(id, previous.state.objectCount)).record
+    if (canonicalizeJson(saved.binding) !== canonicalizeJson(binding)) fail("Prepared archive binding conflict")
+    return { previous, saved }
   }
   const save = async (previous: NonNullable<Awaited<ReturnType<typeof head>>>, state: HistoryPreparationState) => {
     const raw = canonicalizeJson(state)
@@ -148,10 +152,9 @@ export function createHistoryPreparationJournal(identityInput: HistoryPreparatio
   async function readPreparedObject(ciphertextId: string): Promise<HistoryPreparedObject | undefined> {
     validateArchiveObjectId(ciphertextId)
     ensureCurrent()
-    const saved = await head(false)
-    if (!saved) return undefined
     const raw = await persistence.read(await objectKey(ciphertextId)); ensureCurrent()
-    if (raw === undefined) return undefined
+    const saved = await head(false)
+    if (!saved || raw === undefined) return undefined
     const item = (await readObject(ciphertextId, saved.state.objectCount)).record
     if (canonicalizeJson(item) !== raw) fail("Prepared archive object changed during lookup")
     return item
@@ -220,8 +223,7 @@ export function createHistoryPreparationJournal(identityInput: HistoryPreparatio
       const bKey = await bindingKey(binding)
       let sealed: SealedArchiveObject | undefined, requestId: string | undefined
       for (let attempt = 0; attempt < 8; attempt++) {
-        const previous = (await head())!, state = previous.state
-        const saved = await existing(binding, state.objectCount)
+        const { previous, saved } = await readBinding(binding, bKey), state = previous.state
         if (saved) {
           await openArchiveObject(scope, binding, saved.sealed.ciphertextId, saved.sealed.object)
           ensureCurrent(); return saved
@@ -256,8 +258,7 @@ export function createHistoryPreparationJournal(identityInput: HistoryPreparatio
           await sha256Base64Url(scope.key) !== identity.storage.keyDigest) fail("History preparation encryption context changed")
       const bKey = await bindingKey(binding)
       for (let attempt = 0; attempt < 8; attempt++) {
-        const previous = (await head())!, state = previous.state
-        const saved = await existing(binding, state.objectCount)
+        const { previous, saved } = await readBinding(binding, bKey), state = previous.state
         if (saved) {
           if (saved.sealed.ciphertextId !== sealed.ciphertextId || canonicalizeJson(saved.sealed.object) !== canonicalizeJson(sealed.object)) {
             fail("Prepared archive binding already contains different ciphertext")
@@ -286,8 +287,7 @@ export function createHistoryPreparationJournal(identityInput: HistoryPreparatio
     async archive(rootInput) {
       const binding = capturePreparationBinding(rootInput, identity)
       if (binding.objectKind !== "page") fail("Archive catalogue root must be an index page")
-      const previous = (await head())!, state = previous.state
-      const root = await existing(binding, state.objectCount)
+      const { previous, saved: root } = await readBinding(binding, await bindingKey(binding)), state = previous.state
       if (!root) fail("Prepared archive root unavailable")
       if (state.phase !== "captured") {
         if (canonicalizeJson(state.root) !== canonicalizeJson({ binding, ciphertextId: root.sealed.ciphertextId })) fail("Prepared archive root changed")

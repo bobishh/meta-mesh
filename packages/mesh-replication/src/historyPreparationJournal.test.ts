@@ -213,6 +213,23 @@ it("Given two independent preparation writers, when they race on equal or differ
   expect(await collect(await right.readSource())).toEqual(f.source)
 })
 
+it("Given another writer appends a binding after the count is read, when staging the same part, then reuse the committed object", async () => {
+  const f = await fixture(), writer = f.journal(), port = f.port(f.reopen())
+  await writer.capture([f.source])
+  const read = port.read
+  let winner: Awaited<ReturnType<typeof writer.stage>> | undefined
+  port.read = async key => {
+    const raw = await read(key)
+    if (key.endsWith(".head") && !winner) winner = await writer.stage(f.scope, f.binding, f.bytes)
+    return raw
+  }
+  const reader = f.journal(port)
+  const staged = await reader.stage(f.scope, f.binding, f.bytes)
+  expect(winner).toBeDefined()
+  expect(staged).toEqual(winner)
+  expect((await reader.read())?.objectCount).toBe(1)
+})
+
 it("Given quota failure or an identity change inside the transaction, when staging, then retain the prior source/header without a partial object", async () => {
   const f = await fixture(), journal = f.journal()
   const before = await journal.capture([f.source]), saved = await f.db.list<string>("history")
