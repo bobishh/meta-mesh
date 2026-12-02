@@ -269,7 +269,7 @@ pub struct WorkspaceWriteAuthorizationSnapshot {
     pub genesis_owner: WorkspaceAuthority,
     pub genesis_epoch: u64,
     pub expected_current_owner: WorkspaceAuthority,
-    #[cfg_attr(target_family = "wasm", serde(deserialize_with = "serde_bytes::deserialize"))]
+    #[cfg_attr(target_family = "wasm", serde(deserialize_with = "deserialize_document_bytes"))]
     pub document: Vec<u8>,
     #[serde(default)]
     pub ownership_transfers: Vec<crate::WorkspaceOwnershipTransfer>,
@@ -281,6 +281,32 @@ pub struct WorkspaceWriteAuthorizationSnapshot {
     pub device_revocations: Vec<WorkspaceDeviceRevocationEvidence>,
     #[serde(default)]
     pub departures: Vec<WorkspaceDepartureEvidence>,
+}
+
+#[cfg(target_family = "wasm")]
+fn deserialize_document_bytes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<u8>, D::Error> {
+    struct DocumentBytes;
+
+    impl<'de> serde::de::Visitor<'de> for DocumentBytes {
+        type Value = Vec<u8>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("an Automerge byte buffer")
+        }
+
+        fn visit_byte_buf<E: serde::de::Error>(self, bytes: Vec<u8>) -> Result<Self::Value, E> {
+            Ok(bytes)
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, sequence: A) -> Result<Self::Value, A::Error> {
+            Vec::deserialize(serde::de::value::SeqAccessDeserializer::new(sequence))
+        }
+    }
+
+    // The browser adapter copies Uint8Array directly and still accepts numeric arrays.
+    deserializer.deserialize_byte_buf(DocumentBytes)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

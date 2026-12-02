@@ -23,6 +23,3 @@ sha2 = "0.10"
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 url = "2"
 web-time = "1"
-
-[target.'cfg(target_family = "wasm")'.dependencies]
-serde_bytes = "0.11"
