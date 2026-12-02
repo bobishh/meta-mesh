@@ -86,6 +86,7 @@ pub struct NativeNodeOptions {
     pub accept_unlisted_browser_rpc: bool,
     pub storage_path: Option<PathBuf>,
     pub bind_addr: SocketAddr,
+    /// A loopback-only custom relay keeps address lookup local to the node.
     pub relay_mode: RelayMode,
 }
 
@@ -668,7 +669,14 @@ impl NativeNode {
         let allowed_peers = Arc::new(RwLock::new(options.allowed_peers.into_iter().collect()));
         #[cfg(test)]
         let access_decisions = Arc::new(Mutex::new(None));
-        let endpoint = Endpoint::builder(presets::N0)
+        let loopback_relay = matches!(&options.relay_mode, RelayMode::Custom(relays)
+            if !relays.is_empty() && relays.urls::<Vec<_>>().iter().all(|url|
+                matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))));
+        let mut endpoint = Endpoint::builder(presets::N0);
+        if loopback_relay {
+            endpoint = endpoint.clear_address_lookup();
+        }
+        let endpoint = endpoint
             .relay_mode(options.relay_mode)
             .bind_addr(options.bind_addr)?
             .secret_key(secret_key)
@@ -969,6 +977,22 @@ async fn acquire_inbound_frame_slot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn loopback_relay_does_not_enable_public_address_lookup() {
+        let relay = "http://127.0.0.1:9".parse().unwrap();
+        let node = NativeNode::start_with_options(NativeNodeOptions {
+            relay_mode: RelayMode::custom([relay]),
+            bind_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let lookup_count = node.endpoint.address_lookup().unwrap().len();
+        node.close().await.unwrap();
+        // Gossip registers its own in-process address lookup.
+        assert_eq!(lookup_count, 1);
+    }
 
     #[tokio::test]
     async fn browser_incoming_stream_waits_for_read_capacity_without_closing_connection() {
