@@ -9,7 +9,7 @@ import {
   encodeOwnerReconnectMessage, ownerReconnectApprovalIntent, ownerReconnectAuthenticatedPeer, verifyOwnerReconnectHistoryRequest,
   verifyOwnerReconnectHistoryResponse, verifyOwnerReconnectOffer, verifyOwnerReconnectReceipt,
   type OwnerReconnectApproval, type OwnerReconnectChallenge, type OwnerReconnectHistoryOperation,
-  type OwnerReconnectHistoryReader, type OwnerReconnectHistoryRequest, type OwnerReconnectHistoryResponse,
+  type OwnerReconnectHistoryReader,
   type OwnerReconnectAuthenticatedPeer,
   type OwnerReconnectOffer, type OwnerReconnectReceipt,
   type OwnerReconnectSession, type OwnerReconnectSourceState, type VerifiedOwnerReconnectWorkspace,
@@ -17,7 +17,6 @@ import {
 import { initializeBrowserIdentityRuntime } from "./browserIdentityEnrollment"
 
 const frameType = "mesh-owner-reconnect-v1"
-const domain = "MESH-OWNER-RECONNECT/1"
 const maxContentBytes = 256 * 1024 * 1024
 const maxWireFrameBytes = 16 * 1024 * 1024
 const chunkBytes = 4 * 1024 * 1024
@@ -28,12 +27,9 @@ const maxPartBytes = 256 * 1024
 const encoder = new TextEncoder()
 const decoder = new TextDecoder("utf-8", { fatal: true })
 
-type AcceptingConnection = MeshConnection & { remoteEndpointId?: string }
 type Acceptor = { accept(): Promise<IrohConnection | undefined>; close(): Promise<void> }
 type WireHeader = { kind: "owner-reconnect-offer"; envelope: OwnerReconnectOffer["envelope"]; transferId: string; chunkCount: number; byteLength: number }
 type WireChunk = { kind: "owner-reconnect-content-chunk"; transferId: string; index: number; chunkCount: number; bytes: string }
-type WireHistoryRequest = OwnerReconnectHistoryRequest
-type WireHistoryResponse = OwnerReconnectHistoryResponse
 
 export type BrowserOwnerReconnectHost = {
   invitation: OwnerReconnectInvitation

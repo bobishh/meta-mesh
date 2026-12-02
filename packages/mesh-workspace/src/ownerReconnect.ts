@@ -357,7 +357,7 @@ export async function createOwnerReconnectChallenge(input: {
       input.hello.payload.ownerPublicKey !== ownerAuthority.publicKey) {
     throw new Error("Owner reconnect request does not match the current workspace owner")
   }
-  const sourceRole = await verifySourceReadAccess(input.source, input.profile, sourceView, session.workspaceId, now,
+  await verifySourceReadAccess(input.source, input.profile, sourceView, session.workspaceId, now,
     input.sourceEndpointId)
   const storage = ownerReconnectStorage(input.source)
   const expiresAt = earlierTime(Date.parse(session.expiresAt), Date.parse(input.hello.payload.expiresAt), now + maxLifetimeMs)
