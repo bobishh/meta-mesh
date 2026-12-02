@@ -62,10 +62,22 @@ export function encodeBlindBytes(bytes: Uint8Array): string {
   return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
+/** Validate unpadded base64url and report its decoded length without allocating a byte buffer. */
+export function blindBytesLength(value: string): number {
+  if (typeof value !== "string" || /[^A-Za-z0-9_-]/.test(value)) throw new Error("Invalid encrypted object encoding")
+  const remainder = value.length % 4
+  const last = value.slice(-1)
+  // An incomplete quartet has four or two unused bits, which must be zero.
+  if (remainder === 1 || (remainder === 2 && !/[AQgw]/.test(last)) ||
+      (remainder === 3 && !/[AEIMQUYcgkosw048]/.test(last))) throw new Error("Non-canonical encrypted object encoding")
+  return Math.floor(value.length * 3 / 4)
+}
+
 export function decodeBlindBytes(value: string): Uint8Array<ArrayBuffer> {
-  if (!/^[a-zA-Z0-9_-]*$/.test(value)) throw new Error("Invalid encrypted object encoding")
-  const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), character => character.charCodeAt(0))
-  if (encodeBlindBytes(bytes) !== value) throw new Error("Non-canonical encrypted object encoding")
+  const length = blindBytesLength(value)
+  const text = atob(value.replace(/-/g, "+").replace(/_/g, "/"))
+  const bytes = new Uint8Array(length)
+  for (let index = 0; index < length; index++) bytes[index] = text.charCodeAt(index)
   return bytes
 }
 

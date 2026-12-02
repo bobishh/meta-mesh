@@ -6,7 +6,10 @@ import { emptyReplicaState, ReplicaEngine, type ReplicaState } from "@meta-uber/
 import { readArchiveBytes, writeArchiveBytes, type ArchiveObjectStore, type ArchiveTreeContext } from "@meta-uber/mesh-replication/history-archive"
 import { openArchiveObject, sealArchiveObject } from "@meta-uber/mesh-replication/history-archive-crypto"
 import {
+  blindBytesLength,
+  decodeBlindBytes,
   decryptBlindObject,
+  encodeBlindBytes,
   encryptBlindObject,
   inventoryRustyObjects,
   readRustyJson,
@@ -28,6 +31,25 @@ beforeAll(async () => {
 function keys(): Promise<CryptoKeyPair> {
   return crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]) as Promise<CryptoKeyPair>
 }
+
+it("decodes canonical ciphertext without re-encoding its bytes", () => {
+  const expected = new Uint8Array(128 * 1024).fill(255)
+  const encoded = encodeBlindBytes(expected)
+  const reencode = vi.spyOn(globalThis, "btoa").mockImplementation(() => { throw new Error("Ciphertext was re-encoded") })
+  try { expect(decodeBlindBytes(encoded)).toEqual(expected) }
+  finally { reencode.mockRestore() }
+})
+
+it("validates canonical encrypted byte lengths including the unused bits in a partial quartet", () => {
+  for (const [encoded, length] of [["", 0], ["_w", 1], ["__8", 2], ["-___", 3]] as const) {
+    expect(blindBytesLength(encoded)).toBe(length)
+    expect(encodeBlindBytes(decodeBlindBytes(encoded))).toBe(encoded)
+  }
+  for (const encoded of ["A", "_x", "__9", "AA==", "AA\n", "/w"]) {
+    expect(() => blindBytesLength(encoded)).toThrow(/encrypted object encoding/)
+    expect(() => decodeBlindBytes(encoded)).toThrow(/encrypted object encoding/)
+  }
+})
 
 async function accessFor(pair?: CryptoKeyPair): Promise<{ access: RustyReplicaAccess; pair: CryptoKeyPair }> {
   const keyPair = pair ?? await keys()
