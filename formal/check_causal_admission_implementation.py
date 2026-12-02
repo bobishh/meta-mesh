@@ -31,7 +31,7 @@ MUTATIONS = [
         "missing-dependency-admission",
         "crates/meta-mesh-core/src/causal_admission.rs",
         'CausalAdmissionStatus::Pending {\n                        reason: "Change dependency is missing".into(),\n                    },',
-        'CausalAdmissionStatus::Admitted {\n                        role: roles.get(&node.hash).copied().unwrap_or(WorkspaceRole::Owner),\n                    },',
+        'CausalAdmissionStatus::Admitted {\n                        role: writers.get(node.hash.as_str()).map(|(role, _)| *role).unwrap_or(WorkspaceRole::Owner),\n                    },',
         "--lib",
         None,
         "pending_raw_change_with_missing_dependency_is_retained_pending",

@@ -271,6 +271,11 @@ fn a_workspace_schema_receives_verified_visitor_identity_for_its_policy() {
         now_ms: 0,
     };
     let mut visited = Vec::new();
+    let legacy = evaluate_causal_admission(input.clone()).unwrap();
+    assert!(legacy.decisions.iter().any(|decision| {
+        decision.hash == write && matches!(&decision.status, CausalAdmissionStatus::Quarantined { reason }
+            if reason.starts_with("Visitors may change only their own avatar profile"))
+    }));
     let admitted = evaluate_causal_admission_with_policy(input, |change| {
         if change.role == WorkspaceRole::Visitor {
             assert_eq!(change.person_id, visitor.person_id);

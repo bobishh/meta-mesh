@@ -13,9 +13,44 @@ use base64::{
 use sha2::{Digest, Sha256};
 
 use super::{
-    CausalAdmissionStatus, CausalRootCache, CausalRootViews, ChangeNode, extension_not_applicable,
+    AdmissionContent, CausalAdmissionDecision, CausalAdmissionExtension, CausalAdmissionInput,
+    CausalAdmissionPlan, CausalAdmissionStatus, CausalContentChange, CausalRootCache, CausalRootViews,
+    ChangeNode, VerifiedAdmissionFrontier, admission_document, evaluate_authored_automation_change,
+    evaluate_causal_admission_inner, evaluate_extension, evaluate_from_frontier, evaluate_tail,
+    extension_not_applicable,
 };
-use crate::{AutomationGrantScope, WorkspaceRole};
+use crate::{AutomationGrantScope, IncomingWorkspaceChangeAuthorization, WorkspaceRole};
+
+/// Existing archive observations use this policy identifier.
+pub const CAUSAL_ADMISSION_POLICY_ID: &str = "mesh-causal-admission@4";
+
+/// Re-evaluate the complete history using the established Tincanban rules.
+pub fn evaluate_causal_admission(input: CausalAdmissionInput) -> Result<CausalAdmissionPlan, String> {
+    evaluate_causal_admission_inner(input, None, None, &mut TincanbanContentPolicy::default())
+}
+
+/// Check a suffix of a host-authenticated, fully admitted Tincanban document.
+pub fn evaluate_causal_admission_extension(base_document: &[u8], decisions: Vec<CausalAdmissionDecision>,
+    input: CausalAdmissionInput) -> Result<CausalAdmissionExtension, String> {
+    evaluate_extension(base_document, decisions, input, &mut TincanbanContentPolicy::default())
+}
+
+/// Check a Tincanban suffix using a locally verified frontier.
+/// A peer-provided frontier cannot establish this trust.
+pub fn evaluate_causal_admission_from_frontier(frontier: VerifiedAdmissionFrontier, input: CausalAdmissionInput)
+    -> Result<CausalAdmissionExtension, String> {
+    evaluate_from_frontier(frontier, input, &mut TincanbanContentPolicy::default())
+}
+
+/// Validate a locally authored Automation change extending a trusted Tincanban base.
+pub fn validate_authored_automation_change(base_document: &[u8], input: CausalAdmissionInput)
+    -> Result<crate::AuthorizedWorkspaceChange, String> {
+    evaluate_authored_automation_change(base_document, input, validate_authored_content)
+}
+
+pub(crate) fn evaluate_legacy_tail(input: CausalAdmissionInput, basis_hash: &str) -> Result<CausalAdmissionPlan, String> {
+    evaluate_tail(input, basis_hash, &mut TincanbanContentPolicy::default())
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct AutomationEffect {
@@ -24,29 +59,17 @@ pub(super) struct AutomationEffect {
 }
 
 #[derive(Default)]
-pub(super) struct TincanbanContentPolicy {
+struct TincanbanContentPolicy {
     extending: bool,
     touched_application_sources: bool,
     application_source_creations: HashMap<String, (Vec<String>, Option<ObjId>)>,
     entities_map_rebindings: HashMap<String, ObjId>,
+    automation_scopes: HashMap<String, AutomationGrantScope>,
     automation_effects: HashMap<String, AutomationEffect>,
 }
 
 impl TincanbanContentPolicy {
-    pub(super) fn new(extending: bool) -> Self {
-        Self {
-            extending,
-            ..Self::default()
-        }
-    }
-
-    pub(super) fn observe_suffix(&mut self, document: &mut AutoCommit, nodes: &[ChangeNode]) {
-        self.touched_application_sources = nodes
-            .iter()
-            .any(|node| application_source_change_may_touch(document, node));
-    }
-
-    pub(super) fn admit_change(
+    fn content_rejection(
         &mut self,
         raw: &mut AutoCommit,
         node: &ChangeNode,
@@ -54,7 +77,7 @@ impl TincanbanContentPolicy {
         workspace_id: &str,
         automation_scope: Option<&AutomationGrantScope>,
         causal_roots: &mut CausalRootCache,
-    ) -> Result<CausalAdmissionStatus, String> {
+    ) -> Result<Option<String>, String> {
         if let Some(previous_entities_id) = workspace_entities_map_rebound(raw, node) {
             if self.extending {
                 return Err(extension_not_applicable(
@@ -96,36 +119,28 @@ impl TincanbanContentPolicy {
             }
         }
         Ok(if let Err(reason) = source_result {
-            CausalAdmissionStatus::Quarantined {
-                reason: reason.into(),
-            }
+            Some(reason.into())
         } else if role == WorkspaceRole::Editor && node.dependencies.is_empty() {
-            CausalAdmissionStatus::Quarantined {
-                reason: "Editors cannot create the initial workspace change".into(),
-            }
+            Some("Editors cannot create the initial workspace change".into())
         } else if role == WorkspaceRole::Automation {
             match automation_scope {
                 Some(scope) => {
                     match automation_change_allowed(raw, node, scope, causal_roots, source_views) {
                         Ok(effect) => {
                             self.automation_effects.insert(node.hash.clone(), effect);
-                            CausalAdmissionStatus::Admitted { role }
+                            None
                         }
-                        Err(reason) => CausalAdmissionStatus::Quarantined {
-                            reason: reason.into(),
-                        },
+                        Err(reason) => Some(reason.into()),
                     }
                 }
-                None => CausalAdmissionStatus::Quarantined {
-                    reason: "Automation grant scope is missing".into(),
-                },
+                None => Some("Automation grant scope is missing".into()),
             }
         } else {
-            CausalAdmissionStatus::Admitted { role }
+            None
         })
     }
 
-    pub(super) fn quarantine_source_conflicts(
+    fn quarantine_source_conflicts(
         &mut self,
         raw: Option<&mut AutoCommit>,
         statuses: &mut HashMap<String, CausalAdmissionStatus>,
@@ -171,11 +186,7 @@ impl TincanbanContentPolicy {
         Ok(())
     }
 
-    pub(super) fn has_automation_moves(&self) -> bool {
-        self.automation_effects.values().any(|effect| effect.moved)
-    }
-
-    pub(super) fn quarantine_move_conflicts(
+    fn quarantine_move_conflicts(
         &self,
         authorized: &AutoCommit,
         statuses: &mut HashMap<String, CausalAdmissionStatus>,
@@ -203,6 +214,74 @@ impl TincanbanContentPolicy {
             );
         }
     }
+}
+
+impl AdmissionContent for TincanbanContentPolicy {
+    fn check_suffix(&mut self, raw: &AutoCommit, changes: &[Change], contains_automation: bool) -> Result<(), String> {
+        if contains_automation { require_parent_conflict_free_suffix(raw, changes)?; }
+        Ok(())
+    }
+
+    fn observe_suffix(&mut self, raw: &mut AutoCommit, nodes: &[ChangeNode], linear: bool) -> Result<(), String> {
+        if !linear && nodes.iter().any(change_may_rebind_workspace_entities) {
+            return Err(extension_not_applicable("concurrent entity-map replacement can reclassify the admitted prefix"));
+        }
+        self.extending = true;
+        self.touched_application_sources = nodes.iter().any(|node| application_source_change_may_touch(raw, node));
+        Ok(())
+    }
+
+    fn check_signer(&mut self, change: CausalContentChange<'_>, record: &IncomingWorkspaceChangeAuthorization) -> Result<(), String> {
+        match change.role {
+            WorkspaceRole::Visitor => {
+                let raw = admission_document(change.raw, change.document)?;
+                visitor_profile_change_only(raw, change.node, change.person_id)
+                    .map_err(|reason| format!("Visitors may change only their own avatar profile ({reason})"))?;
+            }
+            WorkspaceRole::Automation => {
+                let scope = automation_scope(record)?;
+                if self.automation_scopes.get(&change.node.hash).is_some_and(|existing| existing != scope) {
+                    return Err("Conflicting automation grant scopes".into());
+                }
+                self.automation_scopes.entry(change.node.hash.clone()).or_insert_with(|| scope.clone());
+            }
+            WorkspaceRole::Owner | WorkspaceRole::Editor => {}
+        }
+        Ok(())
+    }
+
+    fn rejection(&mut self, change: CausalContentChange<'_>) -> Result<Option<String>, String> {
+        let raw = admission_document(change.raw, change.document)?;
+        let scope = self.automation_scopes.remove(&change.node.hash);
+        self.content_rejection(raw, change.node, change.role, change.workspace_id, scope.as_ref(), change.root_cache)
+    }
+
+    fn reconcile_history(&mut self, raw: Option<&mut AutoCommit>, statuses: &mut HashMap<String, CausalAdmissionStatus>) -> Result<(), String> {
+        self.quarantine_source_conflicts(raw, statuses)
+    }
+
+    fn needs_projection(&self) -> bool {
+        self.automation_effects.values().any(|effect| effect.moved)
+    }
+
+    fn reconcile_projection(&self, authorized: &AutoCommit, statuses: &mut HashMap<String, CausalAdmissionStatus>) {
+        self.quarantine_move_conflicts(authorized, statuses);
+    }
+}
+
+fn validate_authored_content(raw: &mut AutoCommit, node: &ChangeNode, workspace_id: &str,
+    record: &IncomingWorkspaceChangeAuthorization) -> Result<(), String> {
+    let scope = automation_scope(record)?;
+    let mut roots = CausalRootCache::default();
+    let (before, after) = roots.change_views(raw, node).map_err(str::to_string)?;
+    application_source_change_allowed(&before, &after, WorkspaceRole::Automation, workspace_id, Some(scope)).map_err(str::to_string)?;
+    automation_change_allowed(raw, node, scope, &mut roots, Some((before, after))).map_err(str::to_string)?;
+    Ok(())
+}
+
+fn automation_scope(record: &IncomingWorkspaceChangeAuthorization) -> Result<&AutomationGrantScope, String> {
+    record.grant.as_ref().and_then(|grant| grant.payload.automation.as_ref())
+        .ok_or_else(|| "Automation grant scope is missing".into())
 }
 
 pub(super) fn require_parent_conflict_free_suffix(

@@ -13,21 +13,17 @@ use base64::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{
-    AutomationGrantScope, IncomingWorkspaceChangeAuthorization, WorkspaceRole,
-    WorkspaceWriteAuthorizationSnapshot,
-};
+use crate::{IncomingWorkspaceChangeAuthorization, WorkspaceRole, WorkspaceWriteAuthorizationSnapshot};
 
 mod tincanban_policy;
 
-pub use tincanban_policy::{validate_automation_board_transition, validate_automation_board_transitions};
-use tincanban_policy::{
-    TincanbanContentPolicy, application_source_change_allowed, automation_change_allowed,
-    change_may_rebind_workspace_entities, require_parent_conflict_free_suffix, visitor_profile_change_only,
-};
+pub use tincanban_policy::{CAUSAL_ADMISSION_POLICY_ID, evaluate_causal_admission, evaluate_causal_admission_extension,
+    evaluate_causal_admission_from_frontier, validate_authored_automation_change,
+    validate_automation_board_transition, validate_automation_board_transitions};
+pub(crate) use tincanban_policy::evaluate_legacy_tail;
 #[cfg(test)]
-use tincanban_policy::{application_source_change_may_touch, projected_item_has_parent_conflict,
-    safe_created_root_path_objects, valid_avatar_data};
+use tincanban_policy::{application_source_change_may_touch, automation_change_allowed,
+    change_may_rebind_workspace_entities, projected_item_has_parent_conflict, safe_created_root_path_objects, valid_avatar_data};
 
 /// Full raw Automerge history and its signed write proofs.
 ///
@@ -47,10 +43,6 @@ pub struct CausalAdmissionInput {
     /// author timestamps to prove when an automation change was created.
     pub now_ms: i128,
 }
-
-/// Retained archive observations name these rules explicitly. Changes to causal
-/// admission semantics require a new policy ID and reader compatibility review.
-pub const CAUSAL_ADMISSION_POLICY_ID: &str = "mesh-causal-admission@4";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -160,6 +152,36 @@ impl CausalContentChange<'_> {
 
 pub(crate) type WorkspaceContentPolicy<'a> = dyn FnMut(CausalContentChange<'_>) -> Result<(), String> + 'a;
 
+/// Content rules can restrict verified writes. The evaluator owns identity,
+/// causal closure, and final projection construction.
+trait AdmissionContent {
+    fn check_suffix(&mut self, _raw: &AutoCommit, _changes: &[Change], _contains_automation: bool) -> Result<(), String> { Ok(()) }
+
+    fn observe_suffix(&mut self, _raw: &mut AutoCommit, _nodes: &[ChangeNode], _linear: bool) -> Result<(), String> { Ok(()) }
+
+    fn check_signer(&mut self, _change: CausalContentChange<'_>, _record: &IncomingWorkspaceChangeAuthorization) -> Result<(), String> { Ok(()) }
+
+    /// A reason quarantines the write. An error aborts the entire evaluation.
+    fn rejection(&mut self, change: CausalContentChange<'_>) -> Result<Option<String>, String>;
+
+    fn reconcile_history(&mut self, _raw: Option<&mut AutoCommit>, _statuses: &mut HashMap<String, CausalAdmissionStatus>) -> Result<(), String> { Ok(()) }
+
+    fn needs_projection(&self) -> bool { false }
+
+    fn reconcile_projection(&self, _authorized: &AutoCommit, _statuses: &mut HashMap<String, CausalAdmissionStatus>) {}
+}
+
+struct ApplicationContent<'a>(&'a mut WorkspaceContentPolicy<'a>);
+
+impl AdmissionContent for ApplicationContent<'_> {
+    fn rejection(&mut self, change: CausalContentChange<'_>) -> Result<Option<String>, String> {
+        let role = change.role;
+        let allowed = role == WorkspaceRole::Owner || matches!(role, WorkspaceRole::Editor | WorkspaceRole::Visitor)
+            && !change.node.dependencies.is_empty();
+        Ok(if allowed { (self.0)(change).err() } else { Some("Role cannot write this workspace change".into()) })
+    }
+}
+
 /// Admit workspace membership writes under application-owned content rules.
 /// Signatures, grant binding, revocation and causality are always checked by
 /// MetaMesh. Scoped Automation writes require a separate policy.
@@ -167,27 +189,14 @@ pub fn evaluate_causal_admission_with_policy(
     input: CausalAdmissionInput,
     mut policy: impl FnMut(CausalContentChange<'_>) -> Result<(), String>,
 ) -> Result<CausalAdmissionPlan, String> {
-    evaluate_causal_admission_inner(input, None, None, Some(&mut policy))
+    evaluate_causal_admission_inner(input, None, None, &mut ApplicationContent(&mut policy))
 }
 
-/// Re-evaluate the complete Automerge history against verified signed authority.
-/// Every change is reclassified, including hashes a caller already knew.
-pub fn evaluate_causal_admission(
-    input: CausalAdmissionInput,
-) -> Result<CausalAdmissionPlan, String> {
-    evaluate_causal_admission_inner(input, None, None, None)
-}
-
-/// Check an append-only suffix of a host-owned, fully admitted document.
-/// The host must verify its retained admission and exact unchanged authority,
-/// history basis and proof records before calling. Peer-provided classifications
-/// cannot establish this trust. Like authored Automation admission, this API
-/// validates new changes against an already admitted base rather than proving
-/// the base again. An inapplicable extension requires ordinary full admission.
-pub fn evaluate_causal_admission_extension(
+fn evaluate_extension(
     base_document: &[u8],
     decisions: Vec<CausalAdmissionDecision>,
     input: CausalAdmissionInput,
+    content: &mut dyn AdmissionContent,
 ) -> Result<CausalAdmissionExtension, String> {
     if base_document.len() > MAX_CAUSAL_ADMISSION_BYTES || !input.pending_change_bytes.is_empty() {
         return Err(extension_not_applicable("base or pending evidence is unsupported"));
@@ -208,7 +217,7 @@ pub fn evaluate_causal_admission_extension(
         matches!(decision.status, CausalAdmissionStatus::Admitted { role: WorkspaceRole::Automation }));
     let plan = evaluate_causal_admission_inner(input, None, Some(AdmittedPrefix {
         heads, decisions, change_count: reused_changes, contains_automation,
-    }), None)?;
+    }), content)?;
     Ok(CausalAdmissionExtension {
         evaluated_changes: plan.decisions.len() - reused_changes,
         reused_changes,
@@ -216,12 +225,10 @@ pub fn evaluate_causal_admission_extension(
     })
 }
 
-/// Admit a tail using a checkpoint already authenticated by durable storage.
-/// The checkpoint supplies the committed heads and its classification remains
-/// with the caller. Passing peer-provided heads here would bypass admission.
-pub fn evaluate_causal_admission_from_frontier(
+fn evaluate_from_frontier(
     frontier: VerifiedAdmissionFrontier,
     input: CausalAdmissionInput,
+    content: &mut dyn AdmissionContent,
 ) -> Result<CausalAdmissionExtension, String> {
     if frontier.heads.is_empty() || frontier.heads.len() > 1024 || frontier.change_count == 0
         || !input.pending_change_bytes.is_empty()
@@ -240,7 +247,7 @@ pub fn evaluate_causal_admission_from_frontier(
     let reused_changes = frontier.change_count;
     let plan = evaluate_causal_admission_inner(input, None, Some(AdmittedPrefix {
         heads, change_count: reused_changes, contains_automation: frontier.contains_automation, decisions: Vec::new(),
-    }), None)?;
+    }), content)?;
     Ok(CausalAdmissionExtension { evaluated_changes: plan.decisions.len(), reused_changes, plan })
 }
 
@@ -248,13 +255,10 @@ fn extension_not_applicable(reason: &str) -> String {
     format!("Causal admission extension is not applicable: {reason}")
 }
 
-/// Validate a locally authored Automation change extending a previously admitted
-/// document. The caller owns admission of the base; this verifies the actual
-/// dependency frontier, signed provenance, current authority and complete effect.
-/// Never use an unverified peer document as the base.
-pub fn validate_authored_automation_change(
+fn evaluate_authored_automation_change(
     base_document: &[u8],
     input: CausalAdmissionInput,
+    validate_content: impl FnOnce(&mut AutoCommit, &ChangeNode, &str, &IncomingWorkspaceChangeAuthorization) -> Result<(), String>,
 ) -> Result<crate::AuthorizedWorkspaceChange, String> {
     if input.records.len() != 1 || !input.pending_change_bytes.is_empty()
         || base_document.len() > MAX_CAUSAL_ADMISSION_BYTES
@@ -300,14 +304,7 @@ pub fn validate_authored_automation_change(
     if proof.role != WorkspaceRole::Automation {
         return Err("Authored Automation change requires Automation authority".into());
     }
-    let scope = record.grant.as_ref().and_then(|grant| grant.payload.automation.as_ref())
-        .ok_or("Automation grant scope is missing")?;
-    let mut roots = CausalRootCache::default();
-    let (before, after) = roots.change_views(&mut raw, &node).map_err(str::to_string)?;
-    application_source_change_allowed(&before, &after, proof.role, &input.snapshot.workspace_id, Some(scope))
-        .map_err(str::to_string)?;
-    automation_change_allowed(&mut raw, &node, scope, &mut roots, Some((before, after)))
-        .map_err(str::to_string)?;
+    validate_content(&mut raw, &node, &input.snapshot.workspace_id, record)?;
     Ok(proof)
 }
 
@@ -317,19 +314,27 @@ pub fn validate_authored_automation_change(
 pub(crate) fn evaluate_causal_admission_from_history_basis(
     input: CausalAdmissionInput,
     trusted_basis_hash: &str,
-    policy: Option<&mut WorkspaceContentPolicy<'_>>,
+    policy: &mut WorkspaceContentPolicy<'_>,
+) -> Result<CausalAdmissionPlan, String> {
+    evaluate_tail(input, trusted_basis_hash, &mut ApplicationContent(policy))
+}
+
+fn evaluate_tail(
+    input: CausalAdmissionInput,
+    trusted_basis_hash: &str,
+    content: &mut dyn AdmissionContent,
 ) -> Result<CausalAdmissionPlan, String> {
     if trusted_basis_hash.is_empty() {
         return Err("History basis admission requires a verified basis hash".into());
     }
-    evaluate_causal_admission_inner(input, Some(trusted_basis_hash), None, policy)
+    evaluate_causal_admission_inner(input, Some(trusted_basis_hash), None, content)
 }
 
 fn evaluate_causal_admission_inner(
     input: CausalAdmissionInput,
     trusted_basis_hash: Option<&str>,
     prefix: Option<AdmittedPrefix>,
-    mut content_policy: Option<&mut WorkspaceContentPolicy<'_>>,
+    content: &mut dyn AdmissionContent,
 ) -> Result<CausalAdmissionPlan, String> {
     if input.records.len() > 20_000 {
         return Err("Too many workspace change authorizations".into());
@@ -360,8 +365,8 @@ fn evaluate_causal_admission_inner(
         }
     }
     let mut changes = raw.get_changes(prefix.as_ref().map_or(&[], |prefix| prefix.heads.as_slice()));
-    if prefix.as_ref().is_some_and(|prefix| prefix.contains_automation) {
-        require_parent_conflict_free_suffix(&raw, &changes)?;
+    if let Some(prefix) = &prefix {
+        content.check_suffix(&raw, &changes, prefix.contains_automation)?;
     }
     // Dependencies of materialized changes outside this suffix are in the
     // admitted prefix. Keep only those references needed by the tail.
@@ -413,14 +418,8 @@ fn evaluate_causal_admission_inner(
     let base_statuses = prefix.as_ref().map(|prefix| prefix.decisions.iter()
         .map(|decision| (decision.hash.clone(), decision.status.clone())).collect::<HashMap<_, _>>()).unwrap_or_default();
     if let Some(prefix) = &prefix {
-        if !suffix_linearly_extends_base(&nodes, &by_hash, &prefix.heads)? {
-            // Scoped parent conflicts were checked above. Entity-map rebinding
-            // can invalidate the prefix. Source writes are checked against
-            // their dependencies and the resulting conflicts below.
-            if nodes.iter().any(change_may_rebind_workspace_entities) {
-                return Err(extension_not_applicable("concurrent entity-map replacement can reclassify the admitted prefix"));
-            }
-        }
+        let linear = suffix_linearly_extends_base(&nodes, &by_hash, &prefix.heads)?;
+        content.observe_suffix(admission_document(&mut raw, &input.snapshot.document)?, &nodes, linear)?;
     }
     let all_hashes = nodes
         .iter()
@@ -434,11 +433,10 @@ fn evaluate_causal_admission_inner(
     } else {
         crate::authorization::ValidatedWorkspaceWriteAuthorizationContext::from_snapshot_causal(&input.snapshot)?
     };
-    let mut roles = HashMap::<String, WorkspaceRole>::new();
-    let mut verified_authors = HashMap::new();
-    let mut automation_scopes = HashMap::<String, AutomationGrantScope>::new();
+    let mut writers = HashMap::new();
     let mut provenance_errors = HashMap::<String, String>::new();
     let mut verified_authorizations = Vec::new();
+    let mut causal_roots = CausalRootCache::default();
 
     for record in &input.records {
         let covered = record
@@ -492,45 +490,18 @@ fn evaluate_causal_admission_inner(
                 );
                 continue;
             }
-            if content_policy.is_none() && proof.role == WorkspaceRole::Visitor {
-                if let Err(reason) = visitor_profile_change_only(
-                    admission_document(&mut raw, &input.snapshot.document)?,
-                    node,
-                    &record.signed.payload.person_id,
-                ) {
-                    provenance_errors.insert(
-                        proof.hash,
-                        format!("Visitors may change only their own avatar profile ({reason})"),
-                    );
-                    continue;
-                }
-            }
-            if proof.role == WorkspaceRole::Automation {
-                let Some(scope) = record
-                    .grant
-                    .as_ref()
-                    .and_then(|grant| grant.payload.automation.clone())
-                else {
-                    provenance_errors
-                        .insert(proof.hash, "Automation grant scope is missing".into());
-                    continue;
-                };
-                if automation_scopes
-                    .get(&proof.hash)
-                    .is_some_and(|existing| existing != &scope)
-                {
-                    provenance_errors
-                        .insert(proof.hash, "Conflicting automation grant scopes".into());
-                    continue;
-                }
-                automation_scopes.insert(proof.hash.clone(), scope);
+            let author = &record.signed.payload;
+            if let Err(reason) = content.check_signer(CausalContentChange {
+                workspace_id: &input.snapshot.workspace_id, role: proof.role,
+                person_id: &author.person_id, device_id: &author.device_id,
+                node, raw: &mut raw, document: &input.snapshot.document, root_cache: &mut causal_roots,
+            }, record) {
+                provenance_errors.insert(proof.hash, reason);
+                continue;
             }
             // Owner evidence wins when multiple proofs cover the same change.
-            if roles.get(&proof.hash) != Some(&WorkspaceRole::Owner) {
-                if content_policy.is_some() {
-                    verified_authors.insert(node.hash.as_str(), &record.signed.payload);
-                }
-                roles.insert(proof.hash, proof.role);
+            if !matches!(writers.get(node.hash.as_str()), Some((WorkspaceRole::Owner, _))) {
+                writers.insert(node.hash.as_str(), (proof.role, author));
             }
         }
     }
@@ -554,14 +525,6 @@ fn evaluate_causal_admission_inner(
         })
         .collect::<HashMap<_, _>>();
     statuses.extend(base_statuses);
-    let mut legacy_policy = TincanbanContentPolicy::new(prefix.is_some());
-    if prefix.is_some() {
-        let document = admission_document(&mut raw, &input.snapshot.document)?;
-        legacy_policy.observe_suffix(document, &nodes);
-    }
-
-    let mut causal_roots = CausalRootCache::default();
-
     // Resolve repeatedly; serialized arrival order cannot decide whether a
     // dependency was classified before its child.
     loop {
@@ -619,35 +582,16 @@ fn evaluate_causal_admission_inner(
                     Some(CausalAdmissionStatus::Admitted { .. })
                 ) || inherited_dependencies.contains(dependency)
             }) {
-                let role = roles.get(&node.hash).copied();
-                let own_status = if let (Some(role), Some(policy)) = (role, content_policy.as_deref_mut()) {
-                    let allowed = role == WorkspaceRole::Owner
-                        || matches!(role, WorkspaceRole::Editor | WorkspaceRole::Visitor)
-                            && !node.dependencies.is_empty();
-                    let decision = if allowed {
-                        let author = verified_authors[node.hash.as_str()];
-                        policy(CausalContentChange {
-                            workspace_id: &input.snapshot.workspace_id,
-                            role,
-                            person_id: &author.person_id,
-                            device_id: &author.device_id,
-                            node,
-                            raw: &mut raw,
-                            document: &input.snapshot.document,
-                            root_cache: &mut causal_roots,
-                        })
-                    } else {
-                        Err("Role cannot write this workspace change".into())
-                    };
-                    match decision {
-                        Ok(()) => CausalAdmissionStatus::Admitted { role },
-                        Err(reason) => CausalAdmissionStatus::Quarantined { reason },
+                let own_status = if let Some(&(role, author)) = writers.get(node.hash.as_str()) {
+                    let rejection = content.rejection(CausalContentChange {
+                        workspace_id: &input.snapshot.workspace_id, role,
+                        person_id: &author.person_id, device_id: &author.device_id,
+                        node, raw: &mut raw, document: &input.snapshot.document, root_cache: &mut causal_roots,
+                    })?;
+                    match rejection {
+                        Some(reason) => CausalAdmissionStatus::Quarantined { reason },
+                        None => CausalAdmissionStatus::Admitted { role },
                     }
-                } else if let Some(role) = role {
-                    legacy_policy.admit_change(
-                        admission_document(&mut raw, &input.snapshot.document)?, node, role,
-                        &input.snapshot.workspace_id, automation_scopes.get(&node.hash), &mut causal_roots,
-                    )?
                 } else if let Some(reason) = provenance_errors.get(&node.hash) {
                     CausalAdmissionStatus::Quarantined {
                         reason: reason.clone(),
@@ -677,7 +621,7 @@ fn evaluate_causal_admission_inner(
         }
     }
 
-    legacy_policy.quarantine_source_conflicts(raw.as_mut(), &mut statuses)?;
+    content.reconcile_history(raw.as_mut(), &mut statuses)?;
 
     // Scoped checks need history, but projection construction does not.
     drop(raw);
@@ -687,7 +631,7 @@ fn evaluate_causal_admission_inner(
         && statuses
             .values()
             .all(|status| matches!(status, CausalAdmissionStatus::Admitted { .. }))
-        && !legacy_policy.has_automation_moves()
+        && !content.needs_projection()
     {
         return Ok(admission_plan(
             statuses,
@@ -705,7 +649,7 @@ fn evaluate_causal_admission_inner(
     } else {
         build_authorized_projection(&nodes, &statuses, &input.snapshot.document, prefix.as_ref())?
     };
-    legacy_policy.quarantine_move_conflicts(&authorized, &mut statuses);
+    content.reconcile_projection(&authorized, &mut statuses);
     loop {
         let mut changed = false;
         for node in &nodes {

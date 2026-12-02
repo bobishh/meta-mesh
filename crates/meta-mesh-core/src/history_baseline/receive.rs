@@ -291,7 +291,7 @@ impl VerifiedReceivedHistoryBaseline {
             return Err("History tail requires its application policy".into());
         }
         let basis_hash = self.verify_tail_basis(&input)?;
-        crate::causal_admission::evaluate_causal_admission_from_history_basis(input, &basis_hash, None)
+        crate::causal_admission::evaluate_legacy_tail(input, &basis_hash)
     }
 
     /// Validate the signed tail under the same application policy as the verified basis.
@@ -306,7 +306,7 @@ impl VerifiedReceivedHistoryBaseline {
             return Err("History tail application policy does not match the verified basis".into());
         }
         let basis_hash = self.verify_tail_basis(&input)?;
-        crate::causal_admission::evaluate_causal_admission_from_history_basis(input, &basis_hash, Some(&mut policy))
+        crate::causal_admission::evaluate_causal_admission_from_history_basis(input, &basis_hash, &mut policy)
     }
 
     fn verify_tail_basis(&self, input: &crate::causal_admission::CausalAdmissionInput) -> Result<String, String> {
