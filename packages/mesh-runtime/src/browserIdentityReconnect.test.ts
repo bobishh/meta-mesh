@@ -53,7 +53,9 @@ describe("browser Identity peer reconnect", () => {
     const fixture = await createRuntimeFixture()
     const started = vi.fn(async () => fixture.node)
     mocks.initialize.mockResolvedValue({ BrowserNode: { start: started }, WasmIngressBudgetProfile: class {} })
-    const runtime = await createBrowserIdentityPeerRuntime({ transportSeed: new Uint8Array(32).fill(7) })
+    const transportSeed = new Uint8Array(32).fill(7)
+    const relayUrls = ["http://127.0.0.1:49157"]
+    const runtime = await createBrowserIdentityPeerRuntime({ transportSeed, relayUrls })
     const peers: IdentityPeerHostConnection[] = []
     const callbackGate = deferred<void>()
     const host = await runtime.startHost({
@@ -69,6 +71,7 @@ describe("browser Identity peer reconnect", () => {
     await vi.waitFor(() => expect(peers).toHaveLength(2))
 
     expect(started).toHaveBeenCalledOnce()
+    expect(started).toHaveBeenCalledWith(transportSeed, relayUrls)
     expect(fixture.node.accept).toHaveBeenCalledOnce()
     expect(fixture.incomingConnections[0].close).toHaveBeenCalledOnce()
     expect(fixture.nodeClose).not.toHaveBeenCalled()

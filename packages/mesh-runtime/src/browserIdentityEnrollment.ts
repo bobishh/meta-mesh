@@ -373,6 +373,7 @@ export async function connectBrowserIdentityEnrollment(options: {
   device?: Awaited<ReturnType<typeof createIdentityEnrollmentDevice>>
   transportSeed: Uint8Array
   deviceLabel: string
+  relayUrls?: string[]
   fullRecoveryConsent?: true
   acknowledgeRecovery?: (recovery: IdentityEnrollmentRecovery, identity: PublicIdentity, signal?: AbortSignal) => void | Promise<void>
   signal?: AbortSignal
@@ -396,7 +397,7 @@ export async function connectBrowserIdentityEnrollment(options: {
     initializePairing(await import("@meta-uber/mesh-transport/transport-wasm")))
   const transport = await import("@meta-uber/mesh-transport/transport-wasm")
   const node = await enrollmentPhase("device transport start", () =>
-    transport.BrowserNode.start(new Uint8Array(options.transportSeed)))
+    transport.BrowserNode.start(new Uint8Array(options.transportSeed), options.relayUrls))
   let rawConnection: IrohConnection | undefined
   let promotedRuntime: BrowserIdentityPeerRuntime | undefined
   let rawConnectionClosed = false

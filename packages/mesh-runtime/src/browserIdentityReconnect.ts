@@ -75,7 +75,7 @@ export type BrowserIdentityPeerRuntime = {
   close(): Promise<void>
 }
 
-export type CreateBrowserIdentityPeerRuntimeOptions = { transportSeed: Uint8Array; signal?: AbortSignal }
+export type CreateBrowserIdentityPeerRuntimeOptions = { transportSeed: Uint8Array; relayUrls?: string[]; signal?: AbortSignal }
 
 type ReconnectRequest = SignedEnvelope<{
   kind: "mesh-identity-peer-reconnect-request"
@@ -103,7 +103,7 @@ export async function createBrowserIdentityPeerRuntime(options: CreateBrowserIde
   assertTransportSeed(options.transportSeed)
   if (options.signal?.aborted) throw abortError()
   const transport = await initializeBrowserIdentityRuntime()
-  const node = await transport.BrowserNode.start(new Uint8Array(options.transportSeed))
+  const node = await transport.BrowserNode.start(new Uint8Array(options.transportSeed), options.relayUrls)
   try {
     const relayUrl = await waitForRelayUrl(node, { timeoutMs: 10_000, signal: options.signal })
     const runtime = adoptBrowserIdentityPeerRuntime({ node, transport, relayUrl })
@@ -128,14 +128,13 @@ export async function createBrowserIdentityPeerRuntime(options: CreateBrowserIde
 }
 
 /** Accept authenticated reconnects from already enrolled devices. Caller owns contact persistence and sync. */
-export async function startBrowserIdentityPeerHost(options: StartBrowserIdentityPeerHostOptions & {
-  transportSeed: Uint8Array
-}): Promise<BrowserIdentityPeerHost> {
+export async function startBrowserIdentityPeerHost(options: StartBrowserIdentityPeerHostOptions &
+  CreateBrowserIdentityPeerRuntimeOptions): Promise<BrowserIdentityPeerHost> {
   await assertLocalProfile(options.profile, options.certificates)
   assertTransportSeed(options.transportSeed)
   if (options.signal?.aborted) throw abortError()
   const transport = await initializeBrowserIdentityRuntime()
-  const node = await transport.BrowserNode.start(new Uint8Array(options.transportSeed))
+  const node = await transport.BrowserNode.start(new Uint8Array(options.transportSeed), options.relayUrls)
   try {
     const relayUrl = await waitForRelayUrl(node, { timeoutMs: 10_000, signal: options.signal })
     const acceptor = await withDeadline(node.accept(), "Identity peer listener timed out", options.signal,
@@ -374,15 +373,14 @@ export function adoptBrowserIdentityPeerRuntime(options: {
 }
 
 /** Dial one saved address hint, then require a fresh signed challenge response before returning a connection. */
-export async function connectBrowserIdentityPeer(options: ConnectBrowserIdentityPeerOptions & {
-  transportSeed: Uint8Array
-}): Promise<ConnectedIdentityPeer> {
+export async function connectBrowserIdentityPeer(options: ConnectBrowserIdentityPeerOptions &
+  CreateBrowserIdentityPeerRuntimeOptions): Promise<ConnectedIdentityPeer> {
   await assertLocalProfile(options.profile, options.certificates)
   assertTransportSeed(options.transportSeed)
   if (options.signal?.aborted) throw abortError()
 
   const transport = await initializeBrowserIdentityRuntime()
-  const node = await transport.BrowserNode.start(new Uint8Array(options.transportSeed))
+  const node = await transport.BrowserNode.start(new Uint8Array(options.transportSeed), options.relayUrls)
   let runtime: BrowserIdentityPeerRuntime | undefined
   try {
     const relayUrl = await waitForRelayUrl(node, { timeoutMs: 10_000, signal: options.signal })
