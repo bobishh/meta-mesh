@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
 import { installMeshRustRuntime } from "@meta-uber/mesh-replication/runtime"
 import {
   initSync,
@@ -15,7 +14,7 @@ import {
   WasmStateCore,
 } from "@meta-uber/mesh-transport/wasm"
 
-const wasm = readFileSync(resolve(process.cwd(), "packages/mesh-transport/wasm/policy/meta_mesh_policy_bg.wasm"))
+const wasm = readFileSync(new URL("./packages/mesh-transport/wasm/policy/meta_mesh_policy_bg.wasm", import.meta.url))
 initSync({ module: wasm })
 installMeshRustRuntime({
   state: WasmStateCore,
