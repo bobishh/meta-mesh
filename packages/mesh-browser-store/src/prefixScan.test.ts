@@ -7,6 +7,19 @@ const scan = <T>(store: MeshStore, name: string, prefix: string, after: string |
 
 afterEach(() => vi.unstubAllGlobals())
 
+it("Given two local store adapters, when listing record keys, then values stay separate and deleted keys disappear", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory())
+  const stores = [new MemoryMeshStore(), new BrowserMeshStore("list-store-keys", ["records"])]
+  for (const store of stores) {
+    expect(await store.listKeys("records")).toEqual([])
+    await store.put("records", "kept", { bytes: new Uint8Array(1024) })
+    await store.put("records", "removed", true)
+    expect(await store.listKeys("records")).toEqual(["kept", "removed"])
+    await store.delete("records", "removed")
+    expect(await store.listKeys("records")).toEqual(["kept"])
+  }
+})
+
 describe("bounded key-prefix scan", () => {
   it("Given memory records in varied insertion order, when scanning pages, then keys are sorted and after is exclusive", async () => {
     const store = new MemoryMeshStore()

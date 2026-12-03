@@ -101,6 +101,10 @@ export class MemoryMeshStore implements MeshStore {
     this.store(store).delete(key)
   }
 
+  async listKeys(store: string): Promise<string[]> {
+    return [...this.store(store).keys()]
+  }
+
   async list<T>(store: string): Promise<Array<{ key: string; value: T }>> {
     return [...this.store(store).entries()].map(([key, value]) => ({
       key,
@@ -270,6 +274,11 @@ export class BrowserMeshStore implements MeshStore {
 
   async delete(store: string, key: string): Promise<void> {
     await this.request(store, "readwrite", objectStore => objectStore.delete(key))
+  }
+
+  async listKeys(store: string): Promise<string[]> {
+    const keys = await this.request(store, "readonly", objectStore => objectStore.getAllKeys())
+    return keys.map(String)
   }
 
   async list<T>(store: string): Promise<Array<{ key: string; value: T }>> {
