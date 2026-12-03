@@ -11,7 +11,7 @@ use crate::{
         HistoryArchiveLocatorBranch, HistoryArchiveLocatorEntry, HistoryArchiveLocatorLeaf,
         HistoryArchiveLocatorPointer, HistoryArchiveLocatorRoot,
     },
-    history_preparation::{HistoryPreparationSigner, prepare_workspace_history},
+    history_preparation::{HistoryPreparationSigner, fixture::prepare_fixture_history},
 };
 use aes_gcm::{
     Aes256Gcm, Nonce,
@@ -83,7 +83,7 @@ fn captured_fixture() -> (VerifiedHistoryArchiveCapture, Value) {
     .unwrap();
     let device_id = owner.certificates[0].payload.device_id.clone();
     let capture = capture_workspace_history(
-        prepare_workspace_history(
+        prepare_fixture_history(
             CausalAdmissionInput {
                 records,
                 snapshot,
@@ -857,7 +857,7 @@ fn given_equal_state_with_different_evidence_epoch_or_transition_when_binding_th
     let mut other_source = source.clone();
     other_source.pending_change_bytes.clear();
     let other_preparation =
-        prepare_workspace_history(other_source, capture.preparation().signer().clone()).unwrap();
+        prepare_fixture_history(other_source, capture.preparation().signer().clone()).unwrap();
     let different_evidence = other_preparation
         .rebase(1, coverage.data_transition_id())
         .unwrap();
@@ -873,7 +873,7 @@ fn given_equal_state_with_different_evidence_epoch_or_transition_when_binding_th
     let mut original_control = capture.original_control().to_vec();
     original_control.push(b' ');
     let other_capture = capture_workspace_history(
-        prepare_workspace_history(source.clone(), capture.preparation().signer().clone()).unwrap(),
+        prepare_fixture_history(source.clone(), capture.preparation().signer().clone()).unwrap(),
         1,
         HistoryOriginalEvidence {
             control_json: original_control,
@@ -919,7 +919,7 @@ fn given_another_authorized_owner_device_when_binding_its_basis_then_reject_prep
         crate::DEFAULT_SIGNATURE_DOMAIN,
     )
     .unwrap();
-    let other = prepare_workspace_history(
+    let other = prepare_fixture_history(
         capture.preparation().source().clone(),
         HistoryPreparationSigner {
             person_id,

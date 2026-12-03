@@ -122,7 +122,7 @@ fn capture_source(
             .collect(),
     };
     capture_workspace_history(
-        prepare_workspace_history(source, signer).unwrap(),
+        prepare_fixture_history(source, signer).unwrap(),
         epoch,
         originals,
     )
@@ -459,7 +459,7 @@ fn given_verified_ownership_transfer_when_next_owner_device_signs_then_use_new_c
     assert_eq!(child.envelope().payload.person_id, signer.person_id);
     assert_eq!(child.envelope().payload.certificates, signer.certificates);
     assert_eq!(child.envelope().payload.certificates.len(), 2);
-    assert!(prepare_workspace_history(source, first.preparation().signer().clone()).is_err());
+    assert!(prepare_fixture_history(source, first.preparation().signer().clone()).is_err());
 }
 
 #[test]
@@ -649,8 +649,10 @@ fn alternate_application_policy_survives_cold_archive_restore_and_admits_its_tai
     let mut tail = source;
     tail.snapshot.document = active.save();
     tail.records = vec![proof(&tail, &signer, &[152; 32], vec![tail_hash.clone()])];
-    assert!(received.admit_tail(tail.clone()).is_err());
     let mut rules = LockedReview(&tail_hash);
+    assert!(received.admit_tail_with_content(
+        tail.clone(), crate::history_preparation::fixture::LEGACY_FIXTURE_POLICY, &mut rules,
+    ).is_err());
     let upgraded = HistoryPolicyVersions { current: "field-notes@2", compatible: &[policy] };
     assert!(received.admit_tail_with_content(
         tail.clone(), HistoryPolicyVersions { current: upgraded.current, compatible: &[] }, &mut rules,

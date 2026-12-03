@@ -2624,21 +2624,6 @@ export class WasmStateCore {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
-     * @returns {string}
-     */
-    static causalAdmissionPolicyId() {
-        let deferred1_0;
-        let deferred1_1;
-        try {
-            const ret = wasm.wasmstatecore_causalAdmissionPolicyId();
-            deferred1_0 = ret[0];
-            deferred1_1 = ret[1];
-            return getStringFromWasm0(ret[0], ret[1]);
-        } finally {
-            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
-        }
-    }
-    /**
      * @param {any} raw
      * @returns {any}
      */
@@ -2847,44 +2832,6 @@ export class WasmStateCore {
         var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v1;
-    }
-    /**
-     * @param {any} raw
-     * @returns {any}
-     */
-    static evaluateCausalAdmission(raw) {
-        const ret = wasm.wasmstatecore_evaluateCausalAdmission(raw);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return takeFromExternrefTable0(ret[0]);
-    }
-    /**
-     * @param {Uint8Array} base_document
-     * @param {any} trusted_decisions
-     * @param {any} raw
-     * @returns {any}
-     */
-    static evaluateCausalAdmissionExtension(base_document, trusted_decisions, raw) {
-        const ptr0 = passArray8ToWasm0(base_document, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.wasmstatecore_evaluateCausalAdmissionExtension(ptr0, len0, trusted_decisions, raw);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return takeFromExternrefTable0(ret[0]);
-    }
-    /**
-     * @param {any} frontier
-     * @param {any} raw
-     * @returns {any}
-     */
-    static evaluateCausalAdmissionFromFrontier(frontier, raw) {
-        const ret = wasm.wasmstatecore_evaluateCausalAdmissionFromFrontier(frontier, raw);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * @param {any} raw
@@ -3464,38 +3411,6 @@ export class WasmStateCore {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
-     * Run full Native causal admission and bind it to the current Owner's
-     * complete device certificate chain. The returned token cannot be built
-     * from a host-claimed admission result.
-     * @param {any} source_raw
-     * @param {any} signer_raw
-     * @returns {WasmVerifiedHistoryPreparation}
-     */
-    static prepareWorkspaceHistory(source_raw, signer_raw) {
-        const ret = wasm.wasmstatecore_prepareWorkspaceHistory(source_raw, signer_raw);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return WasmVerifiedHistoryPreparation.__wrap(ret[0]);
-    }
-    /**
-     * Prepare a bounded active-tail capture descended from an opaque,
-     * independently verified compact baseline. The caller cannot provide a
-     * host-asserted basis marker or use a synthetic genesis.
-     * @param {any} source_raw
-     * @param {any} signer_raw
-     * @param {WasmVerifiedReceivedHistoryBaseline} basis
-     * @returns {WasmVerifiedHistoryPreparation}
-     */
-    static prepareWorkspaceHistoryFromBasis(source_raw, signer_raw, basis) {
-        _assertClass(basis, WasmVerifiedReceivedHistoryBaseline);
-        const ret = wasm.wasmstatecore_prepareWorkspaceHistoryFromBasis(source_raw, signer_raw, basis.__wbg_ptr);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return WasmVerifiedHistoryPreparation.__wrap(ret[0]);
-    }
-    /**
      * @param {any} raw
      * @returns {any}
      */
@@ -3672,20 +3587,6 @@ export class WasmStateCore {
      */
     static transitionOutboxClaim(current, input) {
         const ret = wasm.wasmstatecore_transitionOutboxClaim(current, input);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return takeFromExternrefTable0(ret[0]);
-    }
-    /**
-     * @param {Uint8Array} base_document
-     * @param {any} raw
-     * @returns {any}
-     */
-    static validateAuthoredAutomationChange(base_document, raw) {
-        const ptr0 = passArray8ToWasm0(base_document, wasm.__wbindgen_malloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.wasmstatecore_validateAuthoredAutomationChange(ptr0, len0, raw);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -4485,13 +4386,6 @@ if (Symbol.dispose) WasmVerifiedHistoryBaselineAttestation.prototype[Symbol.disp
  * causal admission and owner/device-chain validation.
  */
 export class WasmVerifiedHistoryPreparation {
-    static __wrap(ptr) {
-        ptr = ptr >>> 0;
-        const obj = Object.create(WasmVerifiedHistoryPreparation.prototype);
-        obj.__wbg_ptr = ptr;
-        WasmVerifiedHistoryPreparationFinalization.register(obj, obj.__wbg_ptr, obj);
-        return obj;
-    }
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
         this.__wbg_ptr = 0;
@@ -4606,19 +4500,6 @@ export class WasmVerifiedReceivedHistoryBaseline {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_wasmverifiedreceivedhistorybaseline_free(ptr, 0);
-    }
-    /**
-     * Admit ordinary changes descended from this exact verified compact basis.
-     * The host cannot supply or serialize a trusted-basis marker.
-     * @param {any} raw
-     * @returns {any}
-     */
-    admitTail(raw) {
-        const ret = wasm.wasmverifiedreceivedhistorybaseline_admitTail(this.__wbg_ptr, raw);
-        if (ret[2]) {
-            throw takeFromExternrefTable0(ret[1]);
-        }
-        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * @returns {Uint8Array}

@@ -287,15 +287,6 @@ impl WasmVerifiedReceivedHistoryBaseline {
         let mut reader = WasmHistoryArchiveReader { objects, ensure_current, bytes_read: 0, object_count: 0 };
         meta_mesh_core::history_capture::verify_archived_snapshot(&self.inner, &scope, document, &mut reader).map_err(js_error)
     }
-
-    /// Admit ordinary changes descended from this exact verified compact basis.
-    /// The host cannot supply or serialize a trusted-basis marker.
-    #[wasm_bindgen(js_name = admitTail)]
-    #[cfg(feature = "tincanban-policy")]
-    pub fn admit_tail(&self, raw: JsValue) -> Result<JsValue, JsValue> {
-        let input = strict_causal_input(raw)?;
-        to_value(&self.inner.admit_tail(input).map_err(js_error)?)
-    }
 }
 
 #[wasm_bindgen]
@@ -607,36 +598,6 @@ impl WasmStateCore {
         to_value(&output)
     }
 
-    /// Run full Native causal admission and bind it to the current Owner's
-    /// complete device certificate chain. The returned token cannot be built
-    /// from a host-claimed admission result.
-    #[cfg(feature = "tincanban-policy")]
-    #[wasm_bindgen(js_name = prepareWorkspaceHistory)]
-    pub fn prepare_workspace_history(source_raw: JsValue, signer_raw: JsValue) -> Result<WasmVerifiedHistoryPreparation, JsValue> {
-        let source = strict_causal_input(source_raw)?;
-        let signer: meta_mesh_core::history_preparation::HistoryPreparationSigner = strict_protocol_value(signer_raw)?;
-        let preparation = meta_mesh_core::history_preparation::prepare_workspace_history(source, signer).map_err(js_error)?;
-        Ok(WasmVerifiedHistoryPreparation::from_verified(preparation))
-    }
-
-    /// Prepare a bounded active-tail capture descended from an opaque,
-    /// independently verified compact baseline. The caller cannot provide a
-    /// host-asserted basis marker or use a synthetic genesis.
-    #[cfg(feature = "tincanban-policy")]
-    #[wasm_bindgen(js_name = prepareWorkspaceHistoryFromBasis)]
-    pub fn prepare_workspace_history_from_basis(
-        source_raw: JsValue,
-        signer_raw: JsValue,
-        basis: &WasmVerifiedReceivedHistoryBaseline,
-    ) -> Result<WasmVerifiedHistoryPreparation, JsValue> {
-        let source = strict_causal_input(source_raw)?;
-        let signer: meta_mesh_core::history_preparation::HistoryPreparationSigner = strict_protocol_value(signer_raw)?;
-        let preparation = meta_mesh_core::history_preparation::prepare_workspace_history_from_basis(
-            source, signer, &basis.inner,
-        ).map_err(js_error)?;
-        Ok(WasmVerifiedHistoryPreparation::from_verified(preparation))
-    }
-
     /// Initial and parent-bound receivers borrow opaque Native handles through the generated class ABI.
     #[wasm_bindgen(js_name = verifyReceivedHistoryBaseline)]
     pub fn verify_received_history_baseline(signed_json: &[u8], document: &[u8], scope_id: &str,
@@ -670,47 +631,6 @@ impl WasmStateCore {
     pub fn verify_owner_attested_peer_history_baseline_from_parent(signed_json: &[u8], document: &[u8], trusted: JsValue,
         previous: &WasmVerifiedReceivedHistoryBaseline, objects: Map, guard: Function) -> Result<WasmVerifiedReceivedHistoryBaseline, JsValue> {
         verify_peer_history(signed_json, document, trusted, Some(previous), objects, guard)
-    }
-
-    #[cfg(feature = "tincanban-policy")]
-    #[wasm_bindgen(js_name = causalAdmissionPolicyId)]
-    pub fn causal_admission_policy_id() -> String {
-        meta_mesh_core::causal_admission::CAUSAL_ADMISSION_POLICY_ID.into()
-    }
-
-    #[cfg(feature = "tincanban-policy")]
-    #[wasm_bindgen(js_name = evaluateCausalAdmission)]
-    pub fn evaluate_causal_admission(raw: JsValue) -> Result<JsValue, JsValue> {
-        let input = strict_causal_input(raw)?;
-        causal_plan_to_value(meta_mesh_core::causal_admission::evaluate_causal_admission(input)
-            .map_err(js_error)?)
-    }
-
-    #[cfg(feature = "tincanban-policy")]
-    #[wasm_bindgen(js_name = evaluateCausalAdmissionFromFrontier)]
-    pub fn evaluate_causal_admission_from_frontier(frontier: JsValue, raw: JsValue) -> Result<JsValue, JsValue> {
-        let frontier = strict_protocol_value(frontier)?;
-        let input = strict_causal_input(raw)?;
-        let extension = meta_mesh_core::causal_admission::evaluate_causal_admission_from_frontier(frontier, input)
-            .map_err(js_error)?;
-        causal_extension_to_value(extension)
-    }
-
-    #[cfg(feature = "tincanban-policy")]
-    #[wasm_bindgen(js_name = evaluateCausalAdmissionExtension)]
-    pub fn evaluate_causal_admission_extension(base_document: &[u8], trusted_decisions: JsValue, raw: JsValue) -> Result<JsValue, JsValue> {
-        let decisions: Vec<meta_mesh_core::causal_admission::CausalAdmissionDecision> = strict_protocol_value(trusted_decisions)?;
-        let input = strict_causal_input(raw)?;
-        let extension = meta_mesh_core::causal_admission::evaluate_causal_admission_extension(base_document, decisions, input)
-            .map_err(js_error)?;
-        causal_extension_to_value(extension)
-    }
-
-    #[cfg(feature = "tincanban-policy")]
-    #[wasm_bindgen(js_name = validateAuthoredAutomationChange)]
-    pub fn validate_authored_automation_change(base_document: &[u8], raw: JsValue) -> Result<JsValue, JsValue> {
-        let input = strict_causal_input(raw)?;
-        to_value(&meta_mesh_core::causal_admission::validate_authored_automation_change(base_document, input).map_err(js_error)?)
     }
 
     #[wasm_bindgen(js_name = createCoownershipGenesisPayload)]

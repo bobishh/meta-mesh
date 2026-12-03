@@ -25,7 +25,7 @@ fn given_owner_named_certificate_signed_by_foreign_root_when_preparing_then_reje
     .unwrap();
     f.signer.certificates = vec![cert];
 
-    let result = prepare_workspace_history(f.source, f.signer);
+    let result = prepare_fixture_history(f.source, f.signer);
     assert!(
         result.is_err(),
         "accepted a signer chain rooted outside current owner identity"
@@ -62,7 +62,7 @@ fn given_valid_foreign_identity_and_device_certificate_when_preparing_then_rejec
         certificates: vec![cert],
     };
 
-    let result = prepare_workspace_history(f.source, f.signer);
+    let result = prepare_fixture_history(f.source, f.signer);
     assert!(
         result.is_err(),
         "accepted a valid signer who is not current workspace owner"
@@ -75,6 +75,6 @@ fn given_record_count_over_preparation_bound_when_preparing_then_reject_before_a
     let record = f.source.records[0].clone();
     f.source.records = vec![record; 20_001];
 
-    let result = prepare_workspace_history(f.source, f.signer);
+    let result = prepare_fixture_history(f.source, f.signer);
     assert!(matches!(result, Err(error) if error.contains("evidence exceeds size limit")));
 }

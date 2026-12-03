@@ -1,5 +1,3 @@
-#![cfg(feature = "tincanban-policy")]
-
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -10,7 +8,7 @@ use automerge::{
     transaction::{CommitOptions, Transactable},
 };
 use meta_mesh_core::causal_admission::{
-    CausalAdmissionInput, CausalAdmissionStatus, evaluate_causal_admission,
+    CausalAdmissionInput, CausalAdmissionStatus, evaluate_causal_admission_with_policy,
 };
 use meta_mesh_core::{
     DEFAULT_SIGNATURE_DOMAIN, DeviceCertificate, DeviceCertificatePayload,
@@ -422,7 +420,7 @@ fn causal_admission_matches_fresh_tlc_graph() {
             }
             evaluated_replica_states += 1;
             let input = model_input(&fixture, state, replica);
-            let plan = evaluate_causal_admission(input)
+            let plan = evaluate_causal_admission_with_policy(input, |_| Ok(()))
                 .unwrap_or_else(|error| panic!("state {state_id} {replica}: {error}"));
             let expected = expected_statuses(&state["view"][replica]);
             let mut actual = HashMap::from([
@@ -485,7 +483,7 @@ fn causal_admission_implementation_negative_controls() {
         "proofs": {"R1": ["revocation", "regrant"]},
         "clock": 10_000
     });
-    let plan = evaluate_causal_admission(model_input(&fixture, &state, "R1")).unwrap();
+    let plan = evaluate_causal_admission_with_policy(model_input(&fixture, &state, "R1"), |_| Ok(())).unwrap();
     let status = |id: &str| {
         &plan
             .decisions

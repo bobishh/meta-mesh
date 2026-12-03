@@ -13,8 +13,18 @@ import {
 } from "./ownerReconnect"
 
 function admitHistory(input: OwnerReconnectAdmissionInput): boolean {
-  const plan = WasmStateCore.evaluateCausalAdmission(input) as { decisions: Array<{ status: { type: string } }> }
-  return plan.decisions.every(decision => decision.status.type === "admitted")
+  const bytes = input.snapshot.document
+  if (!(bytes instanceof Uint8Array)) return false
+  const doc = Automerge.load(bytes)
+  try {
+    const hashes = Automerge.getAllChanges(doc).map(bytes => Automerge.decodeChange(bytes).hash)
+    const proofs = WasmStateCore.admitWorkspaceChangeAuthorizations(input.records, input.snapshot, hashes, input.nowMs)
+    return Array.isArray(proofs) && proofs.length === hashes.length
+  } catch {
+    return false
+  } finally {
+    Automerge.free(doc)
+  }
 }
 
 const authority = (profile: LocalProfile): WorkspaceAuthority => ({ personId: profile.identity.personId,

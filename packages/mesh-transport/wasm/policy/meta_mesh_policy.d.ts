@@ -271,7 +271,6 @@ export class WasmStateCore {
     static canRemoveWorkspaceDevice(credential: any, local_person_id: string, local_public_key: string, local_device_id: string, target_person_id: string, target_device_id: string, peer_person_id?: string | null): boolean;
     static canReuseMemberBundle(raw: any): boolean;
     static canonicalRevocations(records: any): any;
-    static causalAdmissionPolicyId(): string;
     static createCoownershipGenesisPayload(raw: any): any;
     static createScopeControlTransferPayload(raw: any, now_ms: number): any;
     static createScopeGenesis(raw: any): any;
@@ -289,9 +288,6 @@ export class WasmStateCore {
     static eligibleEditorPersonIds(peers: any): any;
     static encodeMeshHandshake(frame_type: string, secret: string, raw: any): Uint8Array;
     static encodeWorkspaceSet(entries: any): Uint8Array;
-    static evaluateCausalAdmission(raw: any): any;
-    static evaluateCausalAdmissionExtension(base_document: Uint8Array, trusted_decisions: any, raw: any): any;
-    static evaluateCausalAdmissionFromFrontier(frontier: any, raw: any): any;
     static hasAuthorityConflict(raw: any): boolean;
     static hasConflictingOwnershipTransfers(records: any): boolean;
     static hasLeftWorkspace(credential: any, person_id: string, grant: any): boolean;
@@ -337,18 +333,6 @@ export class WasmStateCore {
     static planSuccessionPolicyRefresh(current: any, eligible: any, epoch: number): any;
     static planWorkspaceAuthorityRecovery(raw: any, now_ms: number): any;
     static preferredSessionDirection(local_device_id: string, local_instance_id: string, remote_device_id: string, remote_instance_id: string): any;
-    /**
-     * Run full Native causal admission and bind it to the current Owner's
-     * complete device certificate chain. The returned token cannot be built
-     * from a host-claimed admission result.
-     */
-    static prepareWorkspaceHistory(source_raw: any, signer_raw: any): WasmVerifiedHistoryPreparation;
-    /**
-     * Prepare a bounded active-tail capture descended from an opaque,
-     * independently verified compact baseline. The caller cannot provide a
-     * host-asserted basis marker or use a synthetic genesis.
-     */
-    static prepareWorkspaceHistoryFromBasis(source_raw: any, signer_raw: any, basis: WasmVerifiedReceivedHistoryBaseline): WasmVerifiedHistoryPreparation;
     static prepareWriteEvidence(raw: any): any;
     static reconcileReplicaSets(left: any, right: any): any;
     static recoveryPeerAdvertisements(peer: any, now_ms: number): any;
@@ -365,7 +349,6 @@ export class WasmStateCore {
     static signDurableAck(seed: Uint8Array, signer_key_id: string, payload: any): any;
     static summarizeSuccession(policy: any, claims: any, votes: any, transfers: any, revocations: any, epoch: number): any;
     static transitionOutboxClaim(current: any, input: any): any;
-    static validateAuthoredAutomationChange(base_document: Uint8Array, raw: any): any;
     static validateCoownershipLedger(raw: any): any;
     static validateDeviceRoute(route: any): void;
     static validateDeviceRoutePayload(payload: any): void;
@@ -495,11 +478,6 @@ export class WasmVerifiedReceivedHistoryBaseline {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
-    /**
-     * Admit ordinary changes descended from this exact verified compact basis.
-     * The host cannot supply or serialize a trusted-basis marker.
-     */
-    admitTail(raw: any): any;
     controlJson(): Uint8Array;
     document(): Uint8Array;
     /**
@@ -767,7 +745,6 @@ export interface InitOutput {
     readonly wasmstatecore_canRemoveWorkspaceDevice: (a: any, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number];
     readonly wasmstatecore_canReuseMemberBundle: (a: any) => [number, number, number];
     readonly wasmstatecore_canonicalRevocations: (a: any) => [number, number, number];
-    readonly wasmstatecore_causalAdmissionPolicyId: () => [number, number];
     readonly wasmstatecore_createCoownershipGenesisPayload: (a: any) => [number, number, number];
     readonly wasmstatecore_createScopeControlTransferPayload: (a: any, b: number) => [number, number, number];
     readonly wasmstatecore_createScopeGenesis: (a: any) => [number, number, number];
@@ -782,9 +759,6 @@ export interface InitOutput {
     readonly wasmstatecore_eligibleEditorPersonIds: (a: any) => [number, number, number];
     readonly wasmstatecore_encodeMeshHandshake: (a: number, b: number, c: number, d: number, e: any) => [number, number, number, number];
     readonly wasmstatecore_encodeWorkspaceSet: (a: any) => [number, number, number, number];
-    readonly wasmstatecore_evaluateCausalAdmission: (a: any) => [number, number, number];
-    readonly wasmstatecore_evaluateCausalAdmissionExtension: (a: number, b: number, c: any, d: any) => [number, number, number];
-    readonly wasmstatecore_evaluateCausalAdmissionFromFrontier: (a: any, b: any) => [number, number, number];
     readonly wasmstatecore_hasAuthorityConflict: (a: any) => [number, number, number];
     readonly wasmstatecore_hasConflictingOwnershipTransfers: (a: any) => [number, number, number];
     readonly wasmstatecore_hasLeftWorkspace: (a: any, b: number, c: number, d: any) => [number, number, number];
@@ -830,8 +804,6 @@ export interface InitOutput {
     readonly wasmstatecore_planSuccessionPolicyRefresh: (a: any, b: any, c: number) => [number, number, number];
     readonly wasmstatecore_planWorkspaceAuthorityRecovery: (a: any, b: number) => [number, number, number];
     readonly wasmstatecore_preferredSessionDirection: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
-    readonly wasmstatecore_prepareWorkspaceHistory: (a: any, b: any) => [number, number, number];
-    readonly wasmstatecore_prepareWorkspaceHistoryFromBasis: (a: any, b: any, c: number) => [number, number, number];
     readonly wasmstatecore_prepareWriteEvidence: (a: any) => [number, number, number];
     readonly wasmstatecore_reconcileReplicaSets: (a: any, b: any) => [number, number, number];
     readonly wasmstatecore_recoveryPeerAdvertisements: (a: any, b: number) => [number, number, number];
@@ -845,7 +817,6 @@ export interface InitOutput {
     readonly wasmstatecore_signDurableAck: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
     readonly wasmstatecore_summarizeSuccession: (a: any, b: any, c: any, d: any, e: any, f: number) => [number, number, number];
     readonly wasmstatecore_transitionOutboxClaim: (a: any, b: any) => [number, number, number];
-    readonly wasmstatecore_validateAuthoredAutomationChange: (a: number, b: number, c: any) => [number, number, number];
     readonly wasmstatecore_validateCoownershipLedger: (a: any) => [number, number, number];
     readonly wasmstatecore_validateDeviceRoute: (a: any) => [number, number];
     readonly wasmstatecore_validateDeviceRoutePayload: (a: any) => [number, number];
@@ -891,7 +862,6 @@ export interface InitOutput {
     readonly wasmverifiedhistoryrebase_document: (a: number) => [number, number];
     readonly wasmverifiedhistoryrebase_stateDigest: (a: number) => [number, number];
     readonly wasmverifiedhistoryrebase_transitionId: (a: number) => [number, number];
-    readonly wasmverifiedreceivedhistorybaseline_admitTail: (a: number, b: any) => [number, number, number];
     readonly wasmverifiedreceivedhistorybaseline_controlJson: (a: number) => [number, number];
     readonly wasmverifiedreceivedhistorybaseline_document: (a: number) => [number, number];
     readonly wasmverifiedreceivedhistorybaseline_encryptedObjects: (a: number) => any;

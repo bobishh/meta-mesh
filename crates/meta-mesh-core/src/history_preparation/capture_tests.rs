@@ -113,7 +113,7 @@ fn given_verified_capture_when_writing_catalogue_then_derive_actual_hash_depende
     let evidence = originals(&f.source);
     let original_proofs = evidence.authorization_json.clone();
     let capture = capture_workspace_history(
-        prepare_workspace_history(f.source.clone(), f.signer).unwrap(),
+        prepare_fixture_history(f.source.clone(), f.signer).unwrap(),
         7,
         evidence,
     )
@@ -212,7 +212,7 @@ fn given_archive_write_failure_when_exporting_then_keep_preparation_and_retry_th
     }
     let f = fixture();
     let capture = capture_workspace_history(
-        prepare_workspace_history(f.source.clone(), f.signer).unwrap(),
+        prepare_fixture_history(f.source.clone(), f.signer).unwrap(),
         1,
         originals(&f.source),
     )
@@ -238,7 +238,7 @@ fn given_native_preparation_when_capturing_then_bind_exact_original_control_and_
     let evidence = originals(&f.source);
     let control = evidence.control_json.clone();
     let proofs = evidence.authorization_json.clone();
-    let prepared = prepare_workspace_history(f.source.clone(), f.signer).unwrap();
+    let prepared = prepare_fixture_history(f.source.clone(), f.signer).unwrap();
     let capture = capture_workspace_history(prepared, 1, evidence).unwrap();
     assert_eq!(capture.original_control(), control);
     assert_eq!(capture.original_authorizations(), proofs);
@@ -252,7 +252,7 @@ fn given_different_original_encoding_when_capturing_then_preserve_it_and_bind_a_
 {
     let f = fixture();
     let first = capture_workspace_history(
-        prepare_workspace_history(f.source.clone(), f.signer.clone()).unwrap(),
+        prepare_fixture_history(f.source.clone(), f.signer.clone()).unwrap(),
         1,
         originals(&f.source),
     )
@@ -260,7 +260,7 @@ fn given_different_original_encoding_when_capturing_then_preserve_it_and_bind_a_
     let mut second = originals(&f.source);
     second.authorization_json[0].extend_from_slice(b" \n");
     let second = capture_workspace_history(
-        prepare_workspace_history(f.source.clone(), f.signer).unwrap(),
+        prepare_fixture_history(f.source.clone(), f.signer).unwrap(),
         1,
         second,
     )
@@ -282,7 +282,7 @@ fn given_omitted_optional_grant_when_capturing_then_preserve_the_original_withou
     proof.as_object_mut().unwrap().remove("grant");
     evidence.authorization_json[0] = serde_json::to_vec_pretty(&proof).unwrap();
     let capture = capture_workspace_history(
-        prepare_workspace_history(f.source, f.signer).unwrap(),
+        prepare_fixture_history(f.source, f.signer).unwrap(),
         1,
         evidence,
     )
@@ -349,7 +349,7 @@ fn given_replaced_missing_extra_or_ambiguous_original_evidence_when_capturing_th
             "epoch" => {}
             _ => unreachable!(),
         }
-        let prepared = prepare_workspace_history(f.source, f.signer).unwrap();
+        let prepared = prepare_fixture_history(f.source, f.signer).unwrap();
         assert!(
             capture_workspace_history(
                 prepared,
@@ -375,7 +375,7 @@ fn given_absent_signed_null_when_capturing_then_reject_instead_of_reconstructing
     evidence.authorization_json[0] = serde_json::to_vec(&value).unwrap();
     assert!(
         capture_workspace_history(
-            prepare_workspace_history(f.source, f.signer).unwrap(),
+            prepare_fixture_history(f.source, f.signer).unwrap(),
             1,
             evidence
         )
@@ -401,7 +401,7 @@ fn given_legacy_control_without_defaulted_empty_arrays_when_capturing_then_prese
     let original = serde_json::to_vec_pretty(&control).unwrap();
     evidence.control_json = original.clone();
     let capture = capture_workspace_history(
-        prepare_workspace_history(f.source.clone(), f.signer.clone()).unwrap(),
+        prepare_fixture_history(f.source.clone(), f.signer.clone()).unwrap(),
         1,
         evidence,
     )
@@ -425,7 +425,7 @@ fn given_legacy_control_without_defaulted_empty_arrays_when_capturing_then_prese
     evidence.control_json = original;
     assert!(
         capture_workspace_history(
-            prepare_workspace_history(changed, f.signer).unwrap(),
+            prepare_fixture_history(changed, f.signer).unwrap(),
             1,
             evidence
         )
@@ -450,7 +450,7 @@ fn given_many_changes_and_large_original_proof_when_exporting_then_bound_pages_a
     evidence.authorization_json[0].extend(vec![b' '; 3 * 256 * 1024 + 37]);
     let expected_large = evidence.authorization_json[0].clone();
     let capture = capture_workspace_history(
-        prepare_workspace_history(f.source.clone(), f.signer).unwrap(),
+        prepare_fixture_history(f.source.clone(), f.signer).unwrap(),
         1,
         evidence,
     )
@@ -528,7 +528,7 @@ fn given_compressed_pending_change_when_exporting_then_keep_exact_compressed_ori
     ));
     let evidence = originals(&f.source);
     let capture = capture_workspace_history(
-        prepare_workspace_history(f.source, f.signer).unwrap(),
+        prepare_fixture_history(f.source, f.signer).unwrap(),
         1,
         evidence,
     )
@@ -567,7 +567,7 @@ fn given_signed_entity_metadata_when_capturing_then_index_original_versions_newe
     f.source.snapshot.document = document.save();
     f.source.records.push(proof(&f.source.snapshot.genesis_owner, &f.signer, &f.device_seed, expected.clone()));
     let original = originals(&f.source);
-    let capture = capture_workspace_history(prepare_workspace_history(f.source.clone(), f.signer).unwrap(), 4, original).unwrap();
+    let capture = capture_workspace_history(prepare_fixture_history(f.source.clone(), f.signer).unwrap(), 4, original).unwrap();
     let mut store = Store::default();
     let catalogue = capture.write_catalogue(&mut store).unwrap();
     let roots = entries(&store, &catalogue.context, &catalogue.root).into_iter().collect::<BTreeMap<_, _>>();
@@ -605,7 +605,7 @@ fn given_imported_changes_without_metadata_when_capturing_then_index_the_applica
     f.source.snapshot.document = document.save();
     f.source.records.push(proof(&f.source.snapshot.genesis_owner, &f.signer, &f.device_seed, vec![created.clone(), edited.clone(), deleted.clone()]));
     let original = originals(&f.source);
-    let capture = capture_workspace_history(prepare_workspace_history(f.source, f.signer).unwrap(), 1, original)
+    let capture = capture_workspace_history(prepare_fixture_history(f.source, f.signer).unwrap(), 1, original)
         .unwrap().with_legacy_entity_map(Some("records".into())).unwrap();
     let mut store = Store::default();
     let catalogue = capture.write_catalogue(&mut store).unwrap();

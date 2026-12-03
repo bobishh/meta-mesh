@@ -1,21 +1,29 @@
 //! Reproduce the cross-runtime Native capture vector. Prints public test data only.
-//! cargo run -p meta-mesh-core --features tincanban-policy --example history_capture_fixture > packages/mesh-replication/fixtures/history-capture-v1.json
+//! cargo run -p meta-mesh-core --example history_capture_fixture > /tmp/history-capture.json
 use automerge::{ActorId, AutoCommit, ROOT, transaction::Transactable};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meta_mesh_core::{
     DEFAULT_SIGNATURE_DOMAIN, DeviceCertificatePayload, IncomingWorkspaceChangeAuthorization,
     WorkspaceAuthority, WorkspaceChangeAuthorization, WorkspaceChangeAuthorizationPayload,
     WorkspaceWriteAuthorizationSnapshot,
-    causal_admission::CausalAdmissionInput,
+    causal_admission::{AdmissionContent, CausalAdmissionInput, CausalContentChange},
     history_capture::{
         HistoryArchiveObjectBinding, HistoryArchiveWriter, HistoryOriginalEvidence,
         capture_workspace_history, history_control_value,
     },
-    history_preparation::{HistoryPreparationSigner, prepare_workspace_history},
+    history_preparation::{HistoryPolicyVersions, HistoryPreparationSigner, prepare_workspace_history_with_content},
     public_key_from_seed, public_key_id, sign_device_certificate, sign_json_envelope,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+struct FixtureContent;
+
+impl AdmissionContent for FixtureContent {
+    fn rejection(&mut self, _: CausalContentChange<'_>) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+}
 
 #[derive(Default)]
 struct Store(BTreeMap<String, Value>);
@@ -138,13 +146,16 @@ fn main() -> Result<(), String> {
         bytes.extend_from_slice(b" \n");
         originals.push(bytes);
     }
-    let prepared = prepare_workspace_history(
+    let prepared = prepare_workspace_history_with_content(
         source,
         HistoryPreparationSigner {
             person_id: person_id.clone(),
             device_id,
             certificates: vec![certificate],
         },
+        None,
+        HistoryPolicyVersions { current: "mesh-causal-admission@4", compatible: &[] },
+        &mut FixtureContent,
     )?;
     let capture = capture_workspace_history(
         prepared,

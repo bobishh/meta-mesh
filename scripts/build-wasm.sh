@@ -78,7 +78,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER="$lld_bin" \
 CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
 CARGO_PROFILE_RELEASE_LTO=thin \
 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-cargo build --manifest-path "$root_dir/Cargo.toml" -p meta-mesh-policy --features tincanban-policy --release --target wasm32-unknown-unknown
+cargo build --manifest-path "$root_dir/Cargo.toml" -p meta-mesh-policy --release --target wasm32-unknown-unknown
 
 mkdir -p "$policy_out_dir"
 wasm-bindgen \

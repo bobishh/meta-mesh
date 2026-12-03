@@ -72,8 +72,6 @@ def run_test(workspace: Path, target_dir: Path, selector: tuple[str, str | None,
         str(target_dir),
         "-p",
         "meta-mesh-core",
-        "--features",
-        "tincanban-policy",
     ]
     if mode == "--test":
         command += [mode, integration_target, test_name]

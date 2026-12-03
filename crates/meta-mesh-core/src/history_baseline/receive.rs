@@ -279,22 +279,6 @@ impl VerifiedReceivedHistoryBaseline {
         }
     }
 
-    /// Admit a bounded active tail against this opaque, Native-verified basis.
-    /// The compact basis root is trusted only because this handle verified its
-    /// Owner attestation and independent scope anchor; every subsequent change
-    /// still needs its ordinary signed authorization and causal dependencies.
-    #[cfg(feature = "tincanban-policy")]
-    pub fn admit_tail(
-        &self,
-        input: crate::causal_admission::CausalAdmissionInput,
-    ) -> Result<crate::causal_admission::CausalAdmissionPlan, String> {
-        if !super::legacy_admission_policy_supported(&self.envelope.payload.admission_policy) {
-            return Err("History tail requires its application policy".into());
-        }
-        let basis_hash = self.verify_tail_basis(&input)?;
-        crate::causal_admission::evaluate_legacy_tail(input, &basis_hash)
-    }
-
     /// Validate the signed tail under the same application policy as the verified basis.
     pub fn admit_tail_with_policy(
         &self,

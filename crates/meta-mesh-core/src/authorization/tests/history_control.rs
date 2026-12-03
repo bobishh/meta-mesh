@@ -1,8 +1,6 @@
 use super::*;
 use automerge::{ActorId, AutoCommit, ROOT, transaction::Transactable};
-#[cfg(feature = "tincanban-policy")]
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-#[cfg(feature = "tincanban-policy")]
 use serde_json::{Value, json};
 
 struct Fixture {
@@ -124,7 +122,6 @@ fn given_former_owner_removing_own_device_after_transfer_when_validating_then_pr
 }
 
 #[test]
-#[cfg(feature = "tincanban-policy")]
 fn given_native_history_control_cases_when_exporting_interop_fixture_then_match_native_policy() {
     let mut cases: Vec<(String, WorkspaceWriteAuthorizationSnapshot, bool)> = Vec::new();
 
@@ -219,7 +216,7 @@ fn given_native_history_control_cases_when_exporting_interop_fixture_then_match_
     let fixture: Value = json!({
         "kind": "history-control-fixture",
         "version": 1,
-        "policy": crate::causal_admission::CAUSAL_ADMISSION_POLICY_ID,
+        "policy": crate::history_preparation::fixture::LEGACY_FIXTURE_POLICY.current,
         "cases": output,
     });
     if let Ok(path) = std::env::var("MESH_HISTORY_CONTROL_FIXTURE_OUTPUT") {

@@ -106,11 +106,20 @@ describe("WASM package boundary", () => {
   it("Given optional history parents, when exposing the Native bridge, then keep explicit initial and borrowed-parent entrypoints", () => {
     for (const name of ["verifyReceivedHistoryBaseline", "verifyReceivedHistoryBaselineFromParent",
       "verifyOwnerAttestedHistoryBaseline", "verifyOwnerAttestedHistoryBaselineFromParent",
-      "verifyOwnerAttestedPeerHistoryBaseline", "verifyOwnerAttestedPeerHistoryBaselineFromParent", "prepareWorkspaceHistoryFromBasis"] as const) {
+      "verifyOwnerAttestedPeerHistoryBaseline", "verifyOwnerAttestedPeerHistoryBaselineFromParent"] as const) {
       expect(typeof policyModule.WasmStateCore[name]).toBe("function")
     }
     for (const name of ["ownerAttestedProposal", "ownerAttestedProposalFromParent", "confirmOwnerAttestedProposal", "confirmOwnerAttestedProposalFromParent"] as const) {
       expect(typeof policyModule.WasmVerifiedHistoryArchiveCapture.prototype[name]).toBe("function")
     }
+  })
+
+  it("leaves application-defined content policy out of the SDK artifact", () => {
+    for (const name of ["evaluateCausalAdmission", "evaluateCausalAdmissionFromFrontier",
+      "evaluateCausalAdmissionExtension", "causalAdmissionPolicyId", "validateAuthoredAutomationChange",
+      "prepareWorkspaceHistory", "prepareWorkspaceHistoryFromBasis"]) {
+      expect(Object.hasOwn(policyModule.WasmStateCore, name)).toBe(false)
+    }
+    expect(Object.hasOwn(policyModule.WasmVerifiedReceivedHistoryBaseline.prototype, "admitTail")).toBe(false)
   })
 })

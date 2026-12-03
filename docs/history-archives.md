@@ -55,11 +55,11 @@ Storage verification has two stages.
 - `propose_owner_attested_baseline` prepares a `workspace-history-baseline@2` payload for the owner to sign. It binds the signed scope ledger, current control, compact document digest, and original archive roots. The attestation has a 256-KiB bound. The compact document has a separate 256-MiB bound. A cold receiver verifies independently admitted scope genesis, the owner and device chain, and control continuity.
 - Older archives use `VerifiedHistoryBasisArchive::propose_baseline` to prepare a `workspace-history-baseline@1` payload under `MESH-HISTORY/1`. It binds the policy, raw and admitted frontiers, signer chain, state and basis hashes, archive and locator roots, and both storage receipts. Epoch one starts the chain. Later epochs need a verified parent, a consecutive epoch, the admitted parent basis, and preservation of known signed control. `confirm` checks source stability, the exact signed payload, domain and keys, and preserves the original envelope and basis for verification.
 
-`VerifiedReceivedHistoryBaseline::admit_tail` accepts descendants of the exact compact root and applies native authorization to each tail change.
+`VerifiedReceivedHistoryBaseline::admit_tail_with_content` accepts descendants of the exact compact root and applies signed authorization and the supplied application policy to each tail change.
 
 ## Client integration
 
-The WASM adapter exposes opaque handles for preparation, capture, rebase, storage, coverage, and received baselines. A consumer such as Tincanban connects them to durable encrypted preparation and a compare-and-swap workspace journal. Activation freezes and drains pending writes. Original changes, proofs, pending or quarantined observations, and older baselines stay in the archive.
+The shared WASM bindings expose opaque handles for preparation, capture, rebase, storage, coverage, and received baselines. A consumer such as Tincanban links its own preparation and tail admission into the same WASM module as those handles. Its workspace journal freezes and drains pending writes before activation. Original changes, proofs, pending or quarantined observations, and older baselines stay in the archive.
 
 Authorized direct peers can send bounded plaintext archive objects through an authenticated encrypted device channel while keeping Rusty credentials local. The receiver verifies the baseline and content-addressed proof paths and rechecks saved proofs after restart. Rusty ciphertext correspondence is verified separately through storage coverage.
 
@@ -67,16 +67,10 @@ A client loads earlier entity versions explicitly through their bounded index pa
 
 ## Test tools
 
-Create a fresh current-policy vector while keeping committed historical fixtures available to exercise older formats.
+Generate a legacy-format capture vector with signed owner edits and a fixture content policy. Keep committed historical fixtures to exercise earlier formats.
 
 ```sh
-cargo run --locked -p meta-mesh-core --features tincanban-policy --example history_capture_fixture > /tmp/history-capture-current.json
+cargo run --locked -p meta-mesh-core --example history_capture_fixture > /tmp/history-capture.json
 ```
 
-[Browser interop tests](../packages/mesh-replication/src/historyCaptureInterop.test.ts) exercise lazy original reads, original signatures, WASM reclassification, and exact encrypted-journal resume. The SDK and Rust coverage tests share signed vectors for 1, 64, 65, 512, 513, and 4,101 objects. The native suite also exercises a lazy 100,000-object set.
-
-The [native verification example](../crates/meta-mesh-core/examples/history_archive_verify.rs) can drive a consumer's HTTP acceptance suite. It accepts up to 32 MiB on stdin, runs preparation through coverage, and joins the verified basis to the original archive. The optional initial-proposal request returns the payload and verifies the externally signed envelope. Signing keys stay with the caller. Activation requires the application transaction and verified evidence described above.
-
-```sh
-cargo build -p meta-mesh-core --features tincanban-policy --example history_archive_verify
-```
+The SDK and Rust coverage tests share signed vectors for 1, 64, 65, 512, 513, and 4,101 objects. The native suite also exercises a lazy 100,000-object set. Applications run their own archive interoperability tests with their actual content rules.

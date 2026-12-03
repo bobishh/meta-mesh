@@ -7,8 +7,6 @@ use crate::{
     },
     certificate_hash, verify_device_certificate_chain,
 };
-#[cfg(feature = "tincanban-policy")]
-use crate::causal_admission::{CAUSAL_ADMISSION_POLICY_ID, evaluate_causal_admission};
 use automerge::AutoCommit;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -94,18 +92,6 @@ impl VerifiedHistoryPreparation {
     }
 }
 
-#[cfg(feature = "tincanban-policy")]
-pub fn prepare_workspace_history(
-    source: CausalAdmissionInput,
-    signer: HistoryPreparationSigner,
-) -> Result<VerifiedHistoryPreparation, String> {
-    // Retain exact evidence, including pending and rejected originals. The caller
-    // cannot replace the derived admission projection with a claimed cache result.
-    validate_source_bounds(&source)?;
-    let admission = evaluate_causal_admission(source.clone())?;
-    finish_preparation(source, signer, admission, CAUSAL_ADMISSION_POLICY_ID)
-}
-
 /// Prepare capture with deterministic rules selected by the application.
 /// The versioned policy ID is bound to the resulting revision and signed archive.
 pub fn prepare_workspace_history_with_policy(
@@ -141,20 +127,6 @@ pub fn prepare_workspace_history_with_content(
         }
     };
     finish_preparation(source, signer, admission, versions.current)
-}
-
-/// Prepare a new bounded history capture from a Native-verified compact basis.
-/// The basis handle admits the ordinary signed tail; the host cannot turn the
-/// compact document into a synthetic genesis or claim its own admission.
-#[cfg(feature = "tincanban-policy")]
-pub fn prepare_workspace_history_from_basis(
-    source: CausalAdmissionInput,
-    signer: HistoryPreparationSigner,
-    basis: &crate::history_baseline::VerifiedReceivedHistoryBaseline,
-) -> Result<VerifiedHistoryPreparation, String> {
-    validate_source_bounds(&source)?;
-    let admission = basis.admit_tail(source.clone())?;
-    finish_preparation(source, signer, admission, CAUSAL_ADMISSION_POLICY_ID)
 }
 
 fn finish_preparation(
@@ -338,5 +310,7 @@ fn source_revision_for_policy(
     Ok(URL_SAFE_NO_PAD.encode(digest.finalize()))
 }
 
-#[cfg(all(test, feature = "tincanban-policy"))]
+#[cfg(test)]
+pub(crate) mod fixture;
+#[cfg(test)]
 mod tests;

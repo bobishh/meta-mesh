@@ -1,5 +1,12 @@
 use super::*;
 
+fn evaluate_fixture_frontier(
+    frontier: VerifiedAdmissionFrontier,
+    input: CausalAdmissionInput,
+) -> Result<CausalAdmissionExtension, String> {
+    evaluate_from_frontier(frontier, input, &mut ApplicationContent(&mut |_| Ok(())))
+}
+
 fn owner_metadata(owner: &WorkspaceAuthority, device_id: &str) -> String {
     serde_json::json!({
         "version": 1,
@@ -20,12 +27,12 @@ fn given_admitted_history_when_one_owner_change_arrives_then_only_evaluate_the_e
             &[document.get_heads()[0].to_string()], None));
     }
     let base_document = document.save();
-    let base = evaluate_causal_admission(CausalAdmissionInput {
+    let base = evaluate_fixture(CausalAdmissionInput {
         records: records.clone(), snapshot: snapshot(owner.clone(), base_document.clone()),
         pending_change_bytes: vec![], now_ms: 0,
     }).unwrap();
     assert!(base.decisions.iter().all(|decision| matches!(decision.status, CausalAdmissionStatus::Admitted { .. })));
-    let unchanged = evaluate_causal_admission_extension(&base_document, base.decisions.clone(), CausalAdmissionInput {
+    let unchanged = extend_fixture(&base_document, base.decisions.clone(), CausalAdmissionInput {
         records: records.clone(), snapshot: snapshot(owner.clone(), base_document.clone()),
         pending_change_bytes: vec![], now_ms: 0,
     }).unwrap();
@@ -38,23 +45,23 @@ fn given_admitted_history_when_one_owner_change_arrives_then_only_evaluate_the_e
     let input = CausalAdmissionInput {
         records, snapshot: snapshot(owner, document.save()), pending_change_bytes: vec![], now_ms: 0,
     };
-    let full = evaluate_causal_admission(input.clone()).unwrap();
+    let full = evaluate_fixture(input.clone()).unwrap();
     let mut reordered = input.clone();
     reordered.records.rotate_right(1);
-    let reordered_full = evaluate_causal_admission(reordered.clone()).unwrap();
-    let reordered_extension = evaluate_causal_admission_extension(&base_document, base.decisions.clone(), reordered).unwrap();
+    let reordered_full = evaluate_fixture(reordered.clone()).unwrap();
+    let reordered_extension = extend_fixture(&base_document, base.decisions.clone(), reordered).unwrap();
     assert_eq!(reordered_extension.plan, reordered_full);
     let mut unsigned = input.clone();
     unsigned.records.pop();
-    let unsigned_full = evaluate_causal_admission(unsigned.clone()).unwrap();
+    let unsigned_full = evaluate_fixture(unsigned.clone()).unwrap();
     assert!(unsigned_full.decisions.iter()
         .any(|decision| matches!(decision.status, CausalAdmissionStatus::Quarantined { .. })));
-    let unsigned_tail = evaluate_causal_admission_extension(&base_document, base.decisions.clone(), unsigned).unwrap();
+    let unsigned_tail = extend_fixture(&base_document, base.decisions.clone(), unsigned).unwrap();
     assert_eq!(unsigned_tail.evaluated_changes, 1);
     assert_eq!(unsigned_tail.plan.decisions, unsigned_full.decisions);
     assert_eq!(AutoCommit::load(&unsigned_tail.plan.authorized_document).unwrap().get_heads(),
         AutoCommit::load(&unsigned_full.authorized_document).unwrap().get_heads());
-    let extension = evaluate_causal_admission_extension(&base_document, base.decisions, input).unwrap();
+    let extension = extend_fixture(&base_document, base.decisions, input).unwrap();
     assert_eq!(extension.reused_changes, 20);
     assert_eq!(extension.evaluated_changes, 1);
     assert_eq!(extension.plan.decisions, full.decisions);
@@ -76,7 +83,7 @@ fn given_a_concurrent_base_fork_with_unrelated_writes_when_extending_then_reuse_
     records.push(change_proof(&owner, &device_seed, &device_id, &certificates,
         &[document.get_heads()[0].to_string()], None));
     let base_document = document.save();
-    let base = evaluate_causal_admission(CausalAdmissionInput {
+    let base = evaluate_fixture(CausalAdmissionInput {
         records: records.clone(), snapshot: snapshot(owner.clone(), base_document.clone()),
         pending_change_bytes: vec![], now_ms: 0,
     }).unwrap();
@@ -89,44 +96,10 @@ fn given_a_concurrent_base_fork_with_unrelated_writes_when_extending_then_reuse_
     let input = CausalAdmissionInput {
         records, snapshot: snapshot(owner, document.save()), pending_change_bytes: vec![], now_ms: 0,
     };
-    let full = evaluate_causal_admission(input.clone()).unwrap();
-    let extension = evaluate_causal_admission_extension(&base_document, base.decisions, input).unwrap();
+    let full = evaluate_fixture(input.clone()).unwrap();
+    let extension = extend_fixture(&base_document, base.decisions, input).unwrap();
     assert_eq!(extension.reused_changes, 2);
     assert_eq!(extension.evaluated_changes, 1);
-    assert_eq!(extension.plan, full);
-}
-
-#[test]
-fn given_editor_or_visitor_suffix_when_extending_admission_then_match_full_policy() {
-    let (owner, owner_seed, owner_device, owner_certificates) = authority([105; 32], [106; 32]);
-    let (editor, editor_seed, editor_device, editor_certificates) = authority([107; 32], [108; 32]);
-    let editor_grant = grant(&owner, &[105; 32], &editor, 1);
-    let (mut document, genesis, edit) = document_with_editor_change(&editor_grant, &editor, &editor_device);
-    let records = vec![
-        change_proof(&owner, &owner_seed, &owner_device, &owner_certificates, &[genesis], None),
-        change_proof(&editor, &editor_seed, &editor_device, &editor_certificates, &[edit], Some(editor_grant)),
-    ];
-    compare_extension_from_genesis(owner, &mut document, records);
-    let (owner, mut document, records, _) = visitor_avatar_document(false, false, true);
-    compare_extension_from_genesis(owner, &mut document, records);
-}
-
-fn compare_extension_from_genesis(owner: WorkspaceAuthority, document: &mut AutoCommit,
-    records: Vec<IncomingWorkspaceChangeAuthorization>) {
-    let root = document.get_changes_meta(&[]).into_iter().find(|change| change.deps.is_empty()).unwrap().hash;
-    let mut base_document = document.fork_at(&[root]).unwrap();
-    let base_document = base_document.save();
-    let base = evaluate_causal_admission(CausalAdmissionInput {
-        records: vec![records[0].clone()], snapshot: snapshot(owner.clone(), base_document.clone()),
-        pending_change_bytes: vec![], now_ms: 0,
-    }).unwrap();
-    let input = CausalAdmissionInput {
-        records, snapshot: snapshot(owner, document.save()), pending_change_bytes: vec![], now_ms: 0,
-    };
-    let full = evaluate_causal_admission(input.clone()).unwrap();
-    let extension = evaluate_causal_admission_extension(&base_document, base.decisions, input).unwrap();
-    assert_eq!(extension.reused_changes, 1);
-    assert_eq!(extension.evaluated_changes, full.decisions.len() - 1);
     assert_eq!(extension.plan, full);
 }
 
@@ -140,11 +113,11 @@ fn given_incomplete_or_unadmitted_base_when_extending_admission_then_require_ful
         records: vec![change_proof(&owner, &seed, &device, &certificates, &[document.get_heads()[0].to_string()], None)],
         snapshot: snapshot(owner, document.save()), pending_change_bytes: vec![], now_ms: 0,
     };
-    let base = evaluate_causal_admission(input.clone()).unwrap();
+    let base = evaluate_fixture(input.clone()).unwrap();
     for decisions in [vec![], vec![base.decisions[0].clone(), base.decisions[0].clone()],
         vec![CausalAdmissionDecision { hash: base.decisions[0].hash.clone(),
             status: CausalAdmissionStatus::Quarantined { reason: "untrusted".into() } }]] {
-        assert!(evaluate_causal_admission_extension(&input.snapshot.document, decisions, input.clone())
+        assert!(extend_fixture(&input.snapshot.document, decisions, input.clone())
             .unwrap_err().starts_with("Causal admission extension is not applicable:"));
     }
 }
@@ -160,15 +133,15 @@ fn given_one_retained_proof_covering_base_and_suffix_when_extended_then_verify_n
     document.commit_with(CommitOptions::default().with_message(owner_metadata(&owner, &device)));
     let hashes = document.get_changes_meta(&[]).into_iter().map(|change| change.hash.to_string()).collect::<Vec<_>>();
     let records = vec![change_proof(&owner, &seed, &device, &certificates, &hashes, None)];
-    let base = evaluate_causal_admission(CausalAdmissionInput {
+    let base = evaluate_fixture(CausalAdmissionInput {
         records: records.clone(), snapshot: snapshot(owner.clone(), base_document.clone()),
         pending_change_bytes: vec![], now_ms: 0,
     }).unwrap();
     let input = CausalAdmissionInput {
         records, snapshot: snapshot(owner, document.save()), pending_change_bytes: vec![], now_ms: 0,
     };
-    let full = evaluate_causal_admission(input.clone()).unwrap();
-    let extension = evaluate_causal_admission_extension(&base_document, base.decisions, input).unwrap();
+    let full = evaluate_fixture(input.clone()).unwrap();
+    let extension = extend_fixture(&base_document, base.decisions, input).unwrap();
     assert_eq!(extension.reused_changes, 1);
     assert_eq!(extension.evaluated_changes, 1);
     assert_eq!(extension.plan, full);
@@ -206,7 +179,7 @@ fn verified_frontier_work_matches_tla_reuse_and_append() {
         let base_document = document.save();
         let records = hashes.chunks(100).map(|chunk| change_proof(&owner, &seed, &device, &certificates,
             &chunk.iter().map(ToString::to_string).collect::<Vec<_>>(), None)).collect::<Vec<_>>();
-        let base = evaluate_causal_admission(CausalAdmissionInput {
+        let base = evaluate_fixture(CausalAdmissionInput {
             records: records.clone(), snapshot: snapshot(owner.clone(), base_document.clone()),
             pending_change_bytes: vec![], now_ms: 0,
         }).unwrap();
@@ -227,10 +200,10 @@ fn verified_frontier_work_matches_tla_reuse_and_append() {
                 pending_change_bytes: vec![], now_ms: 0,
             };
             let expected_heads = merged.get_heads();
-            let oracle = (prefix == 200).then(|| evaluate_causal_admission(input.clone()).unwrap());
+            let oracle = (prefix == 200).then(|| evaluate_fixture(input.clone()).unwrap());
             let mut tail_input = input;
             tail_input.records.drain(..records.len());
-            let extension = evaluate_causal_admission_from_frontier(VerifiedAdmissionFrontier {
+            let extension = evaluate_fixture_frontier(VerifiedAdmissionFrontier {
                 heads: vec![hashes.last().unwrap().to_string()], change_count: base.decisions.len(), contains_automation: false,
             }, tail_input).unwrap();
             assert_eq!(extension.reused_changes, prefix);
@@ -288,7 +261,7 @@ fn given_an_earlier_signed_revocation_when_the_board_syncs_then_check_only_the_s
     let base_heads = document.get_heads();
     let mut saved = snapshot(owner.clone(), document.save());
     saved.revocations.push(record);
-    let base = evaluate_causal_admission(CausalAdmissionInput {
+    let base = evaluate_fixture(CausalAdmissionInput {
         records: proofs.clone(), snapshot: saved.clone(), pending_change_bytes: vec![], now_ms: 0,
     }).unwrap();
     assert!(base.decisions.iter().all(|decision| matches!(decision.status, CausalAdmissionStatus::Admitted { .. })));
@@ -298,11 +271,11 @@ fn given_an_earlier_signed_revocation_when_the_board_syncs_then_check_only_the_s
         &[document.get_heads()[0].to_string()], None);
     proofs.push(tail.clone());
     saved.document = document.save();
-    let expected = evaluate_causal_admission(CausalAdmissionInput {
+    let expected = evaluate_fixture(CausalAdmissionInput {
         records: proofs, snapshot: saved.clone(), pending_change_bytes: vec![], now_ms: 0,
     }).unwrap();
     crate::authorization::DOCUMENT_GRAPH_WALKS.with(|walks| walks.set(0));
-    let applied = evaluate_causal_admission_from_frontier(VerifiedAdmissionFrontier {
+    let applied = evaluate_fixture_frontier(VerifiedAdmissionFrontier {
         heads: base_heads.iter().map(ToString::to_string).collect(),
         change_count: base.decisions.len(),
         contains_automation: false,

@@ -1,3 +1,6 @@
+use crate::causal_admission::ApplicationContent;
+use crate::history_preparation::{fixture::LEGACY_FIXTURE_POLICY, prepare_workspace_history_with_content};
+
 use super::*;
 use crate::{
     DEFAULT_SIGNATURE_DOMAIN,
@@ -174,8 +177,9 @@ fn given_native_verified_compact_basis_when_preparing_new_signed_tail_then_admit
         automation_operation: None,
     }];
     source.pending_change_bytes.clear();
-    let next = crate::history_preparation::prepare_workspace_history_from_basis(
-        source.clone(), first.preparation().signer().clone(), &received).unwrap();
+    let next = prepare_workspace_history_with_content(
+        source.clone(), first.preparation().signer().clone(), Some(&received), LEGACY_FIXTURE_POLICY,
+        &mut ApplicationContent(&mut |_| Ok(()))).unwrap();
     assert!(next.admission().decisions.iter().any(|decision|
         decision.hash == received.envelope().payload.genesis_hash &&
             matches!(decision.status, crate::causal_admission::CausalAdmissionStatus::Admitted { .. })));
@@ -187,8 +191,9 @@ fn given_native_verified_compact_basis_when_preparing_new_signed_tail_then_admit
     foreign.put(ROOT, "title", "Unrelated root").unwrap();
     foreign.commit();
     disconnected.snapshot.document = foreign.save();
-    assert!(crate::history_preparation::prepare_workspace_history_from_basis(
-        disconnected, first.preparation().signer().clone(), &received).is_err());
+    assert!(prepare_workspace_history_with_content(
+        disconnected, first.preparation().signer().clone(), Some(&received), LEGACY_FIXTURE_POLICY,
+        &mut ApplicationContent(&mut |_| Ok(()))).is_err());
 }
 
 #[test]
@@ -348,7 +353,7 @@ fn given_complete_owner_preparation_when_signing_initial_baseline_then_retain_ve
         .unwrap();
     let payload = serde_json::to_value(proposal.payload()).unwrap();
     assert_eq!(payload["kind"], "workspace-history-baseline");
-    assert_eq!(payload["admissionPolicy"], crate::causal_admission::CAUSAL_ADMISSION_POLICY_ID);
+    assert_eq!(payload["admissionPolicy"], LEGACY_FIXTURE_POLICY.current);
     assert_eq!(payload["version"], 1);
     assert_eq!(payload["historyEpoch"], 1);
     assert!(payload["previousBaselineId"].is_null());

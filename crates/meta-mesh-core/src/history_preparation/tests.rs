@@ -1,3 +1,4 @@
+use super::fixture::prepare_fixture_history;
 use super::*;
 use crate::causal_admission::CausalAdmissionStatus;
 use crate::{
@@ -120,7 +121,7 @@ fn given_same_source_under_different_admission_policies_when_preparing_then_keep
     );
     assert_ne!(
         source_revision_for_policy(&f.source, "mesh-causal-admission@2").unwrap(),
-        source_revision_for_policy(&f.source, crate::causal_admission::CAUSAL_ADMISSION_POLICY_ID).unwrap()
+        source_revision_for_policy(&f.source, super::fixture::LEGACY_FIXTURE_POLICY.current).unwrap()
     );
 }
 
@@ -129,7 +130,7 @@ fn given_owner_signed_history_when_preparing_then_derive_projection_and_retain_e
  {
     let f = fixture();
     let original = f.source.clone();
-    let prepared = prepare_workspace_history(f.source, f.signer).unwrap();
+    let prepared = prepare_fixture_history(f.source, f.signer).unwrap();
     assert_eq!(prepared.source(), &original);
     assert_eq!(prepared.admission().decisions.len(), 1);
     assert!(matches!(
@@ -156,7 +157,7 @@ fn given_unsigned_injected_change_when_preparing_then_archive_raw_evidence_but_e
     let hostile = raw.get_heads()[0].to_string();
     f.source.snapshot.document = raw.save();
     let exact_source = f.source.snapshot.document.clone();
-    let prepared = prepare_workspace_history(f.source, f.signer).unwrap();
+    let prepared = prepare_fixture_history(f.source, f.signer).unwrap();
     assert_eq!(prepared.source().snapshot.document, exact_source);
     assert!(
         prepared
@@ -192,7 +193,7 @@ fn given_pending_signed_change_with_missing_dependency_when_preparing_then_retai
         &f.device_seed,
         vec![hash.clone()],
     ));
-    let prepared = prepare_workspace_history(f.source, f.signer).unwrap();
+    let prepared = prepare_fixture_history(f.source, f.signer).unwrap();
     assert_eq!(prepared.source().pending_change_bytes, vec![bytes]);
     assert!(
         prepared
@@ -209,7 +210,7 @@ fn given_prepared_source_when_any_authority_proof_or_raw_basis_changes_then_reje
  {
     let f = fixture();
     let original = f.source.clone();
-    let prepared = prepare_workspace_history(f.source, f.signer).unwrap();
+    let prepared = prepare_fixture_history(f.source, f.signer).unwrap();
     let mut clock = original.clone();
     clock.now_ms += 1000;
     assert!(
@@ -254,10 +255,10 @@ fn given_delegated_owner_device_when_complete_chain_exists_then_prepare_without_
     .unwrap();
     f.signer.device_id = device_id;
     f.signer.certificates.insert(0, leaf);
-    let prepared = prepare_workspace_history(f.source.clone(), f.signer.clone()).unwrap();
+    let prepared = prepare_fixture_history(f.source.clone(), f.signer.clone()).unwrap();
     assert_eq!(prepared.signer().certificates, f.signer.certificates);
     f.signer.certificates.pop();
-    assert!(prepare_workspace_history(f.source, f.signer).is_err());
+    assert!(prepare_fixture_history(f.source, f.signer).is_err());
 }
 
 #[test]
@@ -276,7 +277,7 @@ fn given_other_person_or_forged_chain_when_preparing_then_reject_before_creating
             _ => unreachable!(),
         }
         assert!(
-            prepare_workspace_history(f.source, f.signer).is_err(),
+            prepare_fixture_history(f.source, f.signer).is_err(),
             "Accepted {alteration}"
         );
     }
@@ -299,7 +300,7 @@ fn given_valid_device_revocation_when_preparing_then_deny_even_if_all_old_change
             signer: f.source.snapshot.genesis_owner.clone(),
         });
     assert!(
-        matches!(prepare_workspace_history(f.source, f.signer), Err(error)
+        matches!(prepare_fixture_history(f.source, f.signer), Err(error)
         if error == "History preparation signing device or person is no longer active")
     );
 }

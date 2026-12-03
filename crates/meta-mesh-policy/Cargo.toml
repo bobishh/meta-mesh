@@ -7,9 +7,6 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-[features]
-tincanban-policy = ["meta-mesh-core/tincanban-policy"]
-
 [dependencies]
 meta-mesh-core = { path = "../meta-mesh-core", default-features = false, features = ["wasm"] }
 wasm-bindgen = "=0.2.118"

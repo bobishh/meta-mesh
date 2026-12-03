@@ -15,19 +15,6 @@ use sha2::{Digest, Sha256};
 
 use crate::{IncomingWorkspaceChangeAuthorization, WorkspaceRole, WorkspaceWriteAuthorizationSnapshot};
 
-#[cfg(feature = "tincanban-policy")]
-mod tincanban_policy;
-
-#[cfg(feature = "tincanban-policy")]
-pub use tincanban_policy::{CAUSAL_ADMISSION_POLICY_ID, evaluate_causal_admission, evaluate_causal_admission_extension,
-    evaluate_causal_admission_from_frontier, validate_authored_automation_change,
-    validate_automation_board_transition, validate_automation_board_transitions};
-#[cfg(feature = "tincanban-policy")]
-pub(crate) use tincanban_policy::evaluate_legacy_tail;
-#[cfg(all(test, feature = "tincanban-policy"))]
-use tincanban_policy::{application_source_change_may_touch, automation_change_allowed,
-    change_may_rebind_workspace_entities, projected_item_has_parent_conflict, safe_created_root_path_objects, valid_avatar_data};
-
 /// Full raw Automerge history and its signed write proofs.
 ///
 /// `snapshot.document` must contain the raw union of changes. The evaluator reads
@@ -247,14 +234,6 @@ impl AdmissionContent for ApplicationContent<'_> {
 ///     })
 /// }
 /// ```
-#[cfg_attr(not(feature = "tincanban-policy"), doc = r#"
-The legacy board evaluator is unavailable when the application builds the
-SDK without its compatibility feature.
-
-```compile_fail
-use meta_mesh_core::causal_admission::evaluate_causal_admission;
-```
-"#)]
 pub fn evaluate_causal_admission_with_policy(
     input: CausalAdmissionInput,
     mut policy: impl FnMut(CausalContentChange<'_>) -> Result<(), String>,
@@ -1090,5 +1069,5 @@ fn automation_provenance_matches(
         && metadata.device_id.as_deref() == Some(record.signed.payload.device_id.as_str())
 }
 
-#[cfg(all(test, feature = "tincanban-policy"))]
+#[cfg(test)]
 mod tests;

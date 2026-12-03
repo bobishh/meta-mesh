@@ -7,7 +7,7 @@ use crate::{
         WorkspaceChangeAuthorizationPayload,
     },
     causal_admission::CausalAdmissionInput,
-    history_preparation::{HistoryPreparationSigner, prepare_workspace_history},
+    history_preparation::{HistoryPreparationSigner, fixture::prepare_fixture_history},
 };
 use automerge::marks::{ExpandMark, Mark};
 use automerge::{
@@ -59,7 +59,7 @@ fn prepared_fixture() -> (
         device_id: owner.certificates[0].payload.device_id.clone(),
         certificates: owner.certificates.clone(),
     };
-    let prepared = prepare_workspace_history(source.clone(), signer).unwrap();
+    let prepared = prepare_fixture_history(source.clone(), signer).unwrap();
     (prepared, source)
 }
 
@@ -209,7 +209,7 @@ fn given_owner_signed_typed_current_state_when_rebasing_then_preserve_canonical_
     let expected_digest = history_current_state_digest(&document);
     let hashes = document_hashes(&document);
     let input = source_for_document(source, document, &signer, &hashes);
-    let prepared = prepare_workspace_history(input, signer).unwrap();
+    let prepared = prepare_fixture_history(input, signer).unwrap();
     let rebase = prepared
         .rebase(11, "native-typed-rebase-transition-00001")
         .unwrap();
@@ -297,7 +297,7 @@ fn given_equal_state_with_large_signed_history_when_rebasing_then_emit_one_bound
         assert!(hashes.len() > 1);
         assert!(hashes.chunks(256).count() <= 20_000);
         let input = source_for_document(base_source.clone(), document, &signer, &hashes);
-        let prepared = prepare_workspace_history(input, signer.clone()).unwrap();
+        let prepared = prepare_fixture_history(input, signer.clone()).unwrap();
         let rebase = prepared
             .rebase(13, &format!("native-large-history-rebase-{count:06}"))
             .unwrap();
@@ -341,7 +341,7 @@ fn given_conflicted_or_marked_text_when_rebasing_then_reject_without_mutating_so
         &signer,
         &document_hashes(&conflict_doc),
     );
-    let conflict_prepared = prepare_workspace_history(conflict_source, signer.clone()).unwrap();
+    let conflict_prepared = prepare_fixture_history(conflict_source, signer.clone()).unwrap();
     let before = conflict_prepared.source().clone();
     assert!(
         conflict_prepared
@@ -373,7 +373,7 @@ fn given_conflicted_or_marked_text_when_rebasing_then_reject_without_mutating_so
         &signer,
         &document_hashes(&marked_doc),
     );
-    let marked_prepared = prepare_workspace_history(marked_source, signer).unwrap();
+    let marked_prepared = prepare_fixture_history(marked_source, signer).unwrap();
     let before = marked_prepared.source().clone();
     assert!(
         marked_prepared
@@ -393,7 +393,7 @@ fn given_empty_admitted_state_when_rebasing_then_emit_one_zero_time_marked_retry
     let signer = signer_from(&source);
     let empty = AutoCommit::new().save();
     source = source_for_document(source, empty, &signer, &[]);
-    let prepared = prepare_workspace_history(source.clone(), signer).unwrap();
+    let prepared = prepare_fixture_history(source.clone(), signer).unwrap();
     let first = prepared
         .rebase(17, "native-empty-rebase-transition-0001")
         .unwrap();
@@ -441,7 +441,7 @@ fn given_embedded_block_text_when_rebasing_then_reject_without_mutating_source()
         &signer,
         &document_hashes(&block_doc),
     );
-    let block_prepared = prepare_workspace_history(block_source, signer.clone()).unwrap();
+    let block_prepared = prepare_fixture_history(block_source, signer.clone()).unwrap();
     let original = block_prepared.source().clone();
     assert!(
         block_prepared

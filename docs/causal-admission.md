@@ -57,14 +57,11 @@ An application supplies its configured ID when verifying an Owner-attested
 baseline from encrypted storage or from a peer. It uses the same policy for
 the signed active tail. Existing archives keep their original policy IDs.
 
-Tincanban's compatibility entry points select its historical content rules
-for the full document, retained frontier, and restored tail. The shared
-evaluator checks signed provenance and builds the admitted projection for
-both the compatibility adapter and native application policies.
-Native applications that supply their own policy use the default
-`meta-mesh-core` build. The published browser policy and the native examples
-for older archives select `tincanban-policy` explicitly. The adapter continues
-to support Tincanban's archive policy IDs.
+The app's `AdmissionContent` implementation supplies the same rules for the
+full document, retained frontier, and restored tail. The shared evaluator
+checks signed provenance and builds the admitted projection. Applications
+using `HistoryPolicyVersions` can specify which historical policy IDs their
+current rules can safely extend.
 
 An application can use `verify_scoped_workspace_grant` with its own automation
 scope type. MetaMesh checks the workspace, participant and owner signature before
