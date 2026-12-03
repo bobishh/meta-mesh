@@ -4,7 +4,7 @@ use std::{
 };
 
 use automerge::{
-    AutoCommit, Change, ROOT, ReadDoc, hydrate::Value as HydratedValue,
+    AutoCommit, Automerge, Change, ROOT, ReadDoc, hydrate::Value as HydratedValue,
 };
 use base64::{
     Engine,
@@ -98,11 +98,17 @@ pub enum CausalAdmissionStatus {
 }
 
 #[derive(Debug, Clone)]
-struct ChangeNode {
+pub struct ChangeNode {
     change: Change,
     hash: String,
     dependencies: Vec<String>,
     authority: Option<ChangeAuthorityMetadata>,
+}
+
+impl ChangeNode {
+    pub fn change(&self) -> &Change {
+        &self.change
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -127,8 +133,8 @@ struct ChangeAuthorityMetadata {
 
 const MAX_CAUSAL_ADMISSION_BYTES: usize = 256 * 1024 * 1024;
 
-/// A signed membership change with an admitted dependency closure.
-/// Application policies can inspect its causal views and reject its effect.
+/// A verified signed write and its causal views. Dependency admission is
+/// complete when this value reaches the policy's `rejection` callback.
 pub struct CausalContentChange<'a> {
     pub workspace_id: &'a str,
     pub role: WorkspaceRole,
@@ -145,6 +151,15 @@ impl CausalContentChange<'_> {
         &self.node.change
     }
 
+    pub fn hash(&self) -> &str {
+        &self.node.hash
+    }
+
+    /// Read the raw history. Only `roots` isolates the change's causal view.
+    pub fn document_and_change(&mut self) -> Result<(&Automerge, &Change), String> {
+        Ok((admission_document(self.raw, self.document)?.document(), self.node.change()))
+    }
+
     /// Roots at this change's dependencies and result, excluding other branches.
     pub fn roots(&mut self) -> Result<(Rc<HydratedValue>, Rc<HydratedValue>), String> {
         self.root_cache
@@ -155,23 +170,51 @@ impl CausalContentChange<'_> {
 
 pub(crate) type WorkspaceContentPolicy<'a> = dyn FnMut(CausalContentChange<'_>) -> Result<(), String> + 'a;
 
-/// Content rules can restrict verified writes. The evaluator owns identity,
-/// causal closure, and final projection construction.
-trait AdmissionContent {
+/// Application content rules. Use a fresh policy instance for each evaluation.
+/// The evaluator owns signatures, causal closure and final projection construction.
+pub trait AdmissionContent {
+    /// Refuse a retained suffix if applying it could change the prefix's admission.
     fn check_suffix(&mut self, _raw: &AutoCommit, _changes: &[Change], _contains_automation: bool) -> Result<(), String> { Ok(()) }
 
-    fn observe_suffix(&mut self, _raw: &mut AutoCommit, _nodes: &[ChangeNode], _linear: bool) -> Result<(), String> { Ok(()) }
+    fn observe_suffix(&mut self, _raw: &Automerge, _nodes: &[ChangeNode], _linear: bool) -> Result<(), String> { Ok(()) }
 
+    /// Restrict a particular verified proof before the evaluator selects the writer.
     fn check_signer(&mut self, _change: CausalContentChange<'_>, _record: &IncomingWorkspaceChangeAuthorization) -> Result<(), String> { Ok(()) }
 
-    /// A reason quarantines the write. An error aborts the entire evaluation.
+    /// Restrict a verified write after dependency admission. An error aborts evaluation.
     fn rejection(&mut self, change: CausalContentChange<'_>) -> Result<Option<String>, String>;
 
-    fn reconcile_history(&mut self, _raw: Option<&mut AutoCommit>, _statuses: &mut HashMap<String, CausalAdmissionStatus>) -> Result<(), String> { Ok(()) }
+    fn reconcile_history(&mut self, _raw: Option<&Automerge>, _quarantine: &mut CausalQuarantine<'_>) -> Result<(), String> { Ok(()) }
 
+    /// Request a projection for conflict checks even when all writes passed individually.
     fn needs_projection(&self) -> bool { false }
 
-    fn reconcile_projection(&self, _authorized: &AutoCommit, _statuses: &mut HashMap<String, CausalAdmissionStatus>) {}
+    fn reconcile_projection(&self, _authorized: &AutoCommit, _quarantine: &mut CausalQuarantine<'_>) {}
+}
+
+/// Exclusions apply only to the changes being evaluated. The verified compact
+/// root and any retained prefix cannot be reclassified through this view.
+pub struct CausalQuarantine<'a> {
+    statuses: &'a mut HashMap<String, CausalAdmissionStatus>,
+    changes: &'a HashMap<&'a str, &'a ChangeNode>,
+    basis_hash: Option<&'a str>,
+}
+
+impl CausalQuarantine<'_> {
+    pub fn is_admitted(&self, hash: &str) -> bool {
+        matches!(self.statuses.get(hash), Some(CausalAdmissionStatus::Admitted { .. }))
+    }
+
+    pub fn exclude(&mut self, hash: &str, reason: String) -> bool {
+        if Some(hash) == self.basis_hash || !self.changes.contains_key(hash) {
+            return false;
+        }
+        let Some(status) = self.statuses.get_mut(hash) else {
+            return false;
+        };
+        *status = CausalAdmissionStatus::Quarantined { reason };
+        true
+    }
 }
 
 struct ApplicationContent<'a>(&'a mut WorkspaceContentPolicy<'a>);
@@ -216,11 +259,19 @@ pub fn evaluate_causal_admission_with_policy(
     input: CausalAdmissionInput,
     mut policy: impl FnMut(CausalContentChange<'_>) -> Result<(), String>,
 ) -> Result<CausalAdmissionPlan, String> {
-    evaluate_causal_admission_inner(input, None, None, &mut ApplicationContent(&mut policy))
+    evaluate_causal_history(input, &mut ApplicationContent(&mut policy))
 }
 
-#[cfg(feature = "tincanban-policy")]
-fn evaluate_extension(
+/// Evaluate the signed history under application content rules.
+pub fn evaluate_causal_history(
+    input: CausalAdmissionInput,
+    policy: &mut dyn AdmissionContent,
+) -> Result<CausalAdmissionPlan, String> {
+    evaluate_causal_admission_inner(input, None, None, policy)
+}
+
+/// Evaluate a suffix using the host's locally retained admission decisions.
+pub fn evaluate_extension(
     base_document: &[u8],
     decisions: Vec<CausalAdmissionDecision>,
     input: CausalAdmissionInput,
@@ -253,8 +304,8 @@ fn evaluate_extension(
     })
 }
 
-#[cfg(feature = "tincanban-policy")]
-fn evaluate_from_frontier(
+/// Evaluate a suffix using a locally verified frontier supplied by the host.
+pub fn evaluate_from_frontier(
     frontier: VerifiedAdmissionFrontier,
     input: CausalAdmissionInput,
     content: &mut dyn AdmissionContent,
@@ -280,15 +331,16 @@ fn evaluate_from_frontier(
     Ok(CausalAdmissionExtension { evaluated_changes: plan.decisions.len(), reused_changes, plan })
 }
 
-fn extension_not_applicable(reason: &str) -> String {
+pub fn extension_not_applicable(reason: &str) -> String {
     format!("Causal admission extension is not applicable: {reason}")
 }
 
-#[cfg(feature = "tincanban-policy")]
-fn evaluate_authored_automation_change(
+/// Verify one local Automation change extending the host's exact admitted base,
+/// then apply the application's content restriction.
+pub fn evaluate_authored_automation_change(
     base_document: &[u8],
     input: CausalAdmissionInput,
-    validate_content: impl FnOnce(&mut AutoCommit, &ChangeNode, &str, &IncomingWorkspaceChangeAuthorization) -> Result<(), String>,
+    validate_content: impl FnOnce(CausalContentChange<'_>, &IncomingWorkspaceChangeAuthorization) -> Result<(), String>,
 ) -> Result<crate::AuthorizedWorkspaceChange, String> {
     if input.records.len() != 1 || !input.pending_change_bytes.is_empty()
         || base_document.len() > MAX_CAUSAL_ADMISSION_BYTES
@@ -334,7 +386,16 @@ fn evaluate_authored_automation_change(
     if proof.role != WorkspaceRole::Automation {
         return Err("Authored Automation change requires Automation authority".into());
     }
-    validate_content(&mut raw, &node, &input.snapshot.workspace_id, record)?;
+    validate_content(CausalContentChange {
+        workspace_id: &input.snapshot.workspace_id,
+        role: proof.role,
+        person_id: &record.signed.payload.person_id,
+        device_id: &record.signed.payload.device_id,
+        node: &node,
+        raw: &mut Some(raw),
+        document: &input.snapshot.document,
+        root_cache: &mut CausalRootCache::default(),
+    }, record)?;
     Ok(proof)
 }
 
@@ -449,7 +510,7 @@ fn evaluate_causal_admission_inner(
         .map(|decision| (decision.hash.clone(), decision.status.clone())).collect::<HashMap<_, _>>()).unwrap_or_default();
     if let Some(prefix) = &prefix {
         let linear = suffix_linearly_extends_base(&nodes, &by_hash, &prefix.heads)?;
-        content.observe_suffix(admission_document(&mut raw, &input.snapshot.document)?, &nodes, linear)?;
+        content.observe_suffix(admission_document(&mut raw, &input.snapshot.document)?.document(), &nodes, linear)?;
     }
     let all_hashes = nodes
         .iter()
@@ -651,7 +712,9 @@ fn evaluate_causal_admission_inner(
         }
     }
 
-    content.reconcile_history(raw.as_mut(), &mut statuses)?;
+    content.reconcile_history(raw.as_mut().map(AutoCommit::document), &mut CausalQuarantine {
+        statuses: &mut statuses, changes: &by_hash, basis_hash: trusted_basis_hash,
+    })?;
 
     // Scoped checks need history, but projection construction does not.
     drop(raw);
@@ -679,7 +742,9 @@ fn evaluate_causal_admission_inner(
     } else {
         build_authorized_projection(&nodes, &statuses, &input.snapshot.document, prefix.as_ref())?
     };
-    content.reconcile_projection(&authorized, &mut statuses);
+    content.reconcile_projection(&authorized, &mut CausalQuarantine {
+        statuses: &mut statuses, changes: &by_hash, basis_hash: trusted_basis_hash,
+    });
     loop {
         let mut changed = false;
         for node in &nodes {

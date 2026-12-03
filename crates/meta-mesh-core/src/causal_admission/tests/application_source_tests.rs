@@ -994,7 +994,7 @@ fn large_unrelated_owner_edit_skips_source_root_hydration_gate() {
         authority: None,
         change,
     };
-    assert!(!application_source_change_may_touch(&mut doc, &node));
+    assert!(!application_source_change_may_touch(doc.document(), node.change()));
 }
 
 #[test]
@@ -1015,7 +1015,7 @@ fn a_scalar_edit_near_long_unchanged_prose_inspects_only_its_own_operation() {
         authority: None,
         change,
     };
-    assert!(!application_source_change_may_touch(&mut doc, &node));
+    assert!(!application_source_change_may_touch(doc.document(), node.change()));
 }
 
 #[test]
@@ -1030,7 +1030,7 @@ fn only_root_entities_operations_require_the_rebinding_check() {
         authority: None,
         change,
     };
-    assert!(!change_may_rebind_workspace_entities(&title_node));
+    assert!(!change_may_rebind_workspace_entities(title_node.change()));
 
     let _replacement = doc.put_object(ROOT, "entities", ObjType::Map).unwrap();
     commit_owner_edit(&mut doc, &owner, &device);
@@ -1041,7 +1041,7 @@ fn only_root_entities_operations_require_the_rebinding_check() {
         authority: None,
         change,
     };
-    assert!(change_may_rebind_workspace_entities(&rebind_node));
+    assert!(change_may_rebind_workspace_entities(rebind_node.change()));
 }
 
 #[test]

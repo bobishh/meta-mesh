@@ -4,7 +4,8 @@ use std::{
 };
 
 use automerge::{
-    AutoCommit, Change, ObjId, Prop, ROOT, ReadDoc, ScalarValue, hydrate::Value as HydratedValue,
+    AutoCommit, Automerge, Change, ChangeHash, ObjId, Prop, ROOT, ReadDoc, ScalarValue,
+    hydrate::Value as HydratedValue,
 };
 use base64::{
     Engine,
@@ -14,11 +15,12 @@ use sha2::{Digest, Sha256};
 
 use super::{
     AdmissionContent, CausalAdmissionDecision, CausalAdmissionExtension, CausalAdmissionInput,
-    CausalAdmissionPlan, CausalAdmissionStatus, CausalContentChange, CausalRootCache, CausalRootViews,
-    ChangeNode, VerifiedAdmissionFrontier, admission_document, evaluate_authored_automation_change,
-    evaluate_causal_admission_inner, evaluate_extension, evaluate_from_frontier, evaluate_tail,
+    CausalAdmissionPlan, CausalContentChange, CausalQuarantine, ChangeNode, VerifiedAdmissionFrontier,
+    evaluate_authored_automation_change, evaluate_causal_history, evaluate_extension, evaluate_from_frontier, evaluate_tail,
     extension_not_applicable,
 };
+#[cfg(test)]
+use super::{CausalRootCache, CausalRootViews};
 use crate::{AutomationGrantScope, IncomingWorkspaceChangeAuthorization, WorkspaceRole};
 
 /// Existing archive observations use this policy identifier.
@@ -26,7 +28,7 @@ pub const CAUSAL_ADMISSION_POLICY_ID: &str = "mesh-causal-admission@4";
 
 /// Re-evaluate the complete history using the established Tincanban rules.
 pub fn evaluate_causal_admission(input: CausalAdmissionInput) -> Result<CausalAdmissionPlan, String> {
-    evaluate_causal_admission_inner(input, None, None, &mut TincanbanContentPolicy::default())
+    evaluate_causal_history(input, &mut TincanbanContentPolicy::default())
 }
 
 /// Check a suffix of a host-authenticated, fully admitted Tincanban document.
@@ -71,28 +73,28 @@ struct TincanbanContentPolicy {
 impl TincanbanContentPolicy {
     fn content_rejection(
         &mut self,
-        raw: &mut AutoCommit,
-        node: &ChangeNode,
-        role: WorkspaceRole,
-        workspace_id: &str,
+        mut change: CausalContentChange<'_>,
         automation_scope: Option<&AutomationGrantScope>,
-        causal_roots: &mut CausalRootCache,
     ) -> Result<Option<String>, String> {
-        if let Some(previous_entities_id) = workspace_entities_map_rebound(raw, node) {
+        let role = change.role;
+        let workspace_id = change.workspace_id;
+        let (raw, op) = change.document_and_change()?;
+        let previous_entities_id = workspace_entities_map_rebound(raw, op);
+        let may_touch_sources = application_source_change_may_touch(raw, op);
+        if let Some(previous_entities_id) = previous_entities_id {
             if self.extending {
                 return Err(extension_not_applicable(
                     "workspace entity-map replacement requires full admission",
                 ));
             }
             self.entities_map_rebindings
-                .insert(node.hash.clone(), previous_entities_id);
+                .insert(change.hash().to_owned(), previous_entities_id);
         }
         let mut source_views = None;
-        let source_result = {
-            let raw_document = &mut *raw;
-            if application_source_change_may_touch(raw_document, node) {
+        let source_result =
+            if may_touch_sources {
                 self.touched_application_sources = true;
-                match causal_roots.change_views(raw_document, node) {
+                match change.roots() {
                     Ok((before, after)) => {
                         let result = application_source_change_allowed(
                             &before,
@@ -108,26 +110,28 @@ impl TincanbanContentPolicy {
                 }
             } else {
                 Ok(Vec::new())
-            }
-        };
+            };
         if let Ok(created_ids) = &source_result {
             if !created_ids.is_empty() {
-                let entities_id =
-                    workspace_entities_object_at_frontier(raw, std::slice::from_ref(&node.hash));
+                let (raw, op) = change.document_and_change()?;
+                let entities_id = workspace_entities_object_at_frontier(raw, op.hash());
                 self.application_source_creations
-                    .insert(node.hash.clone(), (created_ids.clone(), entities_id));
+                    .insert(change.hash().to_owned(), (created_ids.clone(), entities_id));
             }
         }
         Ok(if let Err(reason) = source_result {
             Some(reason.into())
-        } else if role == WorkspaceRole::Editor && node.dependencies.is_empty() {
+        } else if role == WorkspaceRole::Editor && change.change().deps().is_empty() {
             Some("Editors cannot create the initial workspace change".into())
         } else if role == WorkspaceRole::Automation {
             match automation_scope {
                 Some(scope) => {
-                    match automation_change_allowed(raw, node, scope, causal_roots, source_views) {
+                    let views = source_views.map(Ok).unwrap_or_else(|| change.roots());
+                    let effect = views.map_err(|_| "Automation change views are unavailable")
+                        .and_then(|(prior, next)| automation_transition_allowed(&prior, &next, scope));
+                    match effect {
                         Ok(effect) => {
-                            self.automation_effects.insert(node.hash.clone(), effect);
+                            self.automation_effects.insert(change.hash().to_owned(), effect);
                             None
                         }
                         Err(reason) => Some(reason.into()),
@@ -142,8 +146,8 @@ impl TincanbanContentPolicy {
 
     fn quarantine_source_conflicts(
         &mut self,
-        raw: Option<&mut AutoCommit>,
-        statuses: &mut HashMap<String, CausalAdmissionStatus>,
+        raw: Option<&Automerge>,
+        quarantine: &mut CausalQuarantine<'_>,
     ) -> Result<(), String> {
         let conflicted_sources = if self.application_source_creations.is_empty()
             && !(self.extending && self.touched_application_sources)
@@ -159,13 +163,9 @@ impl TincanbanContentPolicy {
         }
         for (hash, (created_ids, _)) in &self.application_source_creations {
             if created_ids.iter().any(|id| conflicted_sources.contains(id)) {
-                statuses.insert(
-                    hash.clone(),
-                    CausalAdmissionStatus::Quarantined {
-                        reason:
-                            "Concurrent application source creation conflicts on the same record id"
-                                .into(),
-                    },
+                quarantine.exclude(
+                    hash,
+                    "Concurrent application source creation conflicts on the same record id".into(),
                 );
             }
         }
@@ -175,11 +175,9 @@ impl TincanbanContentPolicy {
                 .values()
                 .any(|(_, source_base_id)| source_base_id.as_ref() == Some(&previous_entities_id));
             if rebind_conflicts_with_source {
-                statuses.insert(
-                    hash,
-                    CausalAdmissionStatus::Quarantined {
-                        reason: "Workspace entities map rebind conflicts with an application source created from that map".into(),
-                    },
+                quarantine.exclude(
+                    &hash,
+                    "Workspace entities map rebind conflicts with an application source created from that map".into(),
                 );
             }
         }
@@ -189,29 +187,17 @@ impl TincanbanContentPolicy {
     fn quarantine_move_conflicts(
         &self,
         authorized: &AutoCommit,
-        statuses: &mut HashMap<String, CausalAdmissionStatus>,
+        quarantine: &mut CausalQuarantine<'_>,
     ) {
-        let conflicting_automation = self
-            .automation_effects
-            .iter()
-            .filter_map(|(hash, effect)| {
-                (effect.moved
-                    && matches!(
-                        statuses.get(hash),
-                        Some(CausalAdmissionStatus::Admitted { .. })
-                    )
-                    && projected_item_has_parent_conflict(authorized, &effect.item_id))
-                .then_some(hash.clone())
-            })
-            .collect::<Vec<_>>();
-        for hash in conflicting_automation {
-            statuses.insert(
-                hash,
-                CausalAdmissionStatus::Quarantined {
-                    reason: "Automation move conflicts with a concurrent authorized status change"
-                        .into(),
-                },
-            );
+        for (hash, effect) in &self.automation_effects {
+            if effect.moved && quarantine.is_admitted(hash)
+                && projected_item_has_parent_conflict(authorized, &effect.item_id)
+            {
+                quarantine.exclude(
+                    hash,
+                    "Automation move conflicts with a concurrent authorized status change".into(),
+                );
+            }
         }
     }
 }
@@ -222,28 +208,29 @@ impl AdmissionContent for TincanbanContentPolicy {
         Ok(())
     }
 
-    fn observe_suffix(&mut self, raw: &mut AutoCommit, nodes: &[ChangeNode], linear: bool) -> Result<(), String> {
-        if !linear && nodes.iter().any(change_may_rebind_workspace_entities) {
+    fn observe_suffix(&mut self, raw: &Automerge, nodes: &[ChangeNode], linear: bool) -> Result<(), String> {
+        if !linear && nodes.iter().any(|node| change_may_rebind_workspace_entities(node.change())) {
             return Err(extension_not_applicable("concurrent entity-map replacement can reclassify the admitted prefix"));
         }
         self.extending = true;
-        self.touched_application_sources = nodes.iter().any(|node| application_source_change_may_touch(raw, node));
+        self.touched_application_sources = nodes.iter().any(|node| application_source_change_may_touch(raw, node.change()));
         Ok(())
     }
 
-    fn check_signer(&mut self, change: CausalContentChange<'_>, record: &IncomingWorkspaceChangeAuthorization) -> Result<(), String> {
+    fn check_signer(&mut self, mut change: CausalContentChange<'_>, record: &IncomingWorkspaceChangeAuthorization) -> Result<(), String> {
         match change.role {
             WorkspaceRole::Visitor => {
-                let raw = admission_document(change.raw, change.document)?;
-                visitor_profile_change_only(raw, change.node, change.person_id)
+                let views = change.roots()
+                    .map_err(|reason| format!("Visitors may change only their own avatar profile ({reason})"))?;
+                visitor_profile_change_only(&views.0, &views.1, change.person_id)
                     .map_err(|reason| format!("Visitors may change only their own avatar profile ({reason})"))?;
             }
             WorkspaceRole::Automation => {
                 let scope = automation_scope(record)?;
-                if self.automation_scopes.get(&change.node.hash).is_some_and(|existing| existing != scope) {
+                if self.automation_scopes.get(change.hash()).is_some_and(|existing| existing != scope) {
                     return Err("Conflicting automation grant scopes".into());
                 }
-                self.automation_scopes.entry(change.node.hash.clone()).or_insert_with(|| scope.clone());
+                self.automation_scopes.entry(change.hash().to_owned()).or_insert_with(|| scope.clone());
             }
             WorkspaceRole::Owner | WorkspaceRole::Editor => {}
         }
@@ -251,31 +238,29 @@ impl AdmissionContent for TincanbanContentPolicy {
     }
 
     fn rejection(&mut self, change: CausalContentChange<'_>) -> Result<Option<String>, String> {
-        let raw = admission_document(change.raw, change.document)?;
-        let scope = self.automation_scopes.remove(&change.node.hash);
-        self.content_rejection(raw, change.node, change.role, change.workspace_id, scope.as_ref(), change.root_cache)
+        let scope = self.automation_scopes.remove(change.hash());
+        self.content_rejection(change, scope.as_ref())
     }
 
-    fn reconcile_history(&mut self, raw: Option<&mut AutoCommit>, statuses: &mut HashMap<String, CausalAdmissionStatus>) -> Result<(), String> {
-        self.quarantine_source_conflicts(raw, statuses)
+    fn reconcile_history(&mut self, raw: Option<&Automerge>, quarantine: &mut CausalQuarantine<'_>) -> Result<(), String> {
+        self.quarantine_source_conflicts(raw, quarantine)
     }
 
     fn needs_projection(&self) -> bool {
         self.automation_effects.values().any(|effect| effect.moved)
     }
 
-    fn reconcile_projection(&self, authorized: &AutoCommit, statuses: &mut HashMap<String, CausalAdmissionStatus>) {
-        self.quarantine_move_conflicts(authorized, statuses);
+    fn reconcile_projection(&self, authorized: &AutoCommit, quarantine: &mut CausalQuarantine<'_>) {
+        self.quarantine_move_conflicts(authorized, quarantine);
     }
 }
 
-fn validate_authored_content(raw: &mut AutoCommit, node: &ChangeNode, workspace_id: &str,
+fn validate_authored_content(mut change: CausalContentChange<'_>,
     record: &IncomingWorkspaceChangeAuthorization) -> Result<(), String> {
     let scope = automation_scope(record)?;
-    let mut roots = CausalRootCache::default();
-    let (before, after) = roots.change_views(raw, node).map_err(str::to_string)?;
-    application_source_change_allowed(&before, &after, WorkspaceRole::Automation, workspace_id, Some(scope)).map_err(str::to_string)?;
-    automation_change_allowed(raw, node, scope, &mut roots, Some((before, after))).map_err(str::to_string)?;
+    let (before, after) = change.roots()?;
+    application_source_change_allowed(&before, &after, WorkspaceRole::Automation, change.workspace_id, Some(scope)).map_err(str::to_string)?;
+    automation_transition_allowed(&before, &after, scope).map_err(str::to_string)?;
     Ok(())
 }
 
@@ -434,19 +419,19 @@ pub(super) fn application_source_change_allowed(
 /// Inspect this signed change's operations and their historical parent paths.
 /// Never expand recursive document patches: an unrelated title edit must not
 /// decode the card's unchanged narrative or other visible board content.
-pub(super) fn application_source_change_may_touch(raw: &mut AutoCommit, node: &ChangeNode) -> bool {
+pub(super) fn application_source_change_may_touch(raw: &Automerge, change: &Change) -> bool {
     use automerge::legacy::{Key, ObjectId, OpType};
-    let hash = node.change.hash();
+    let hash = change.hash();
     if raw.get_change_meta_by_hash(&hash).is_none() {
         return true;
     }
     // Expanded legacy operations allocate per-character structs for browser
     // Text. Large changes use the complete source transition check directly,
     // which reads materialized text rather than expanding its operation log.
-    if node.change.len() > 32_768 {
+    if change.len() > 32_768 {
         return true;
     }
-    let expanded = node.change.decode();
+    let expanded = change.decode();
     let safe_created_objects = safe_created_root_path_objects(&expanded);
     let mut checked_objects = HashSet::new();
     for operation in &expanded.operations {
@@ -483,7 +468,7 @@ pub(super) fn application_source_change_may_touch(raw: &mut AutoCommit, node: &C
         let frontiers: &[&[automerge::ChangeHash]] = if created_here {
             &[&after_heads]
         } else {
-            &[node.change.deps(), &after_heads]
+            &[change.deps(), &after_heads]
         };
         for heads in frontiers {
             let Ok(mut parents) = raw.parents_at(&object, heads) else {
@@ -534,7 +519,7 @@ pub(super) fn safe_created_root_path_objects(
 }
 
 fn application_source_kind_at(
-    raw: &AutoCommit,
+    raw: &Automerge,
     object: &ObjId,
     heads: &[automerge::ChangeHash],
 ) -> bool {
@@ -556,8 +541,8 @@ fn map_entry_conflict(map: &automerge::hydrate::Map, id: &str) -> bool {
     map.deref().get(id).is_some_and(|value| value.conflict)
 }
 
-fn application_source_conflicts(raw: &mut AutoCommit) -> BTreeSet<String> {
-    let Ok(HydratedValue::Map(root)) = raw.hydrate(&ROOT, None) else {
+fn application_source_conflicts(raw: &Automerge) -> BTreeSet<String> {
+    let Ok(HydratedValue::Map(root)) = ReadDoc::hydrate(raw, &ROOT, None) else {
         return BTreeSet::new();
     };
     let Some(HydratedValue::Map(entities)) = root.get("entities") else {
@@ -577,11 +562,11 @@ fn application_source_conflicts(raw: &mut AutoCommit) -> BTreeSet<String> {
         .collect()
 }
 
-fn workspace_entities_map_rebound(raw: &mut AutoCommit, node: &ChangeNode) -> Option<ObjId> {
-    if !change_may_rebind_workspace_entities(node) {
+fn workspace_entities_map_rebound(raw: &Automerge, change: &Change) -> Option<ObjId> {
+    if !change_may_rebind_workspace_entities(change) {
         return None;
     }
-    let Ok(Some((before_value, before_id))) = raw.get_at(ROOT, "entities", node.change.deps())
+    let Ok(Some((before_value, before_id))) = raw.get_at(ROOT, "entities", change.deps())
     else {
         return None;
     };
@@ -591,7 +576,7 @@ fn workspace_entities_map_rebound(raw: &mut AutoCommit, node: &ChangeNode) -> Op
     ) {
         return None;
     }
-    let hash = node.change.hash();
+    let hash = change.hash();
     match raw.get_at(ROOT, "entities", &[hash]) {
         Ok(Some((automerge::Value::Object(automerge::ObjType::Map), after_id)))
             if before_id == after_id =>
@@ -603,26 +588,22 @@ fn workspace_entities_map_rebound(raw: &mut AutoCommit, node: &ChangeNode) -> Op
     }
 }
 
-pub(super) fn change_may_rebind_workspace_entities(node: &ChangeNode) -> bool {
+pub(super) fn change_may_rebind_workspace_entities(change: &Change) -> bool {
     use automerge::legacy::{Key, ObjectId};
 
     // Small changes can prove that the root binding was untouched from their
     // operation targets. Large changes retain the conservative frontier check.
-    if node.change.len() > 32_768 {
+    if change.len() > 32_768 {
         return true;
     }
-    node.change.decode().operations.iter().any(|operation| {
+    change.decode().operations.iter().any(|operation| {
         matches!(operation.obj, ObjectId::Root)
             && matches!(&operation.key, Key::Map(key) if key == "entities")
     })
 }
 
-fn workspace_entities_object_at_frontier(raw: &mut AutoCommit, heads: &[String]) -> Option<ObjId> {
-    let hashes = heads
-        .iter()
-        .map(|hash| hash.parse().ok())
-        .collect::<Option<Vec<_>>>()?;
-    let (value, id) = raw.get_at(ROOT, "entities", &hashes).ok()??;
+fn workspace_entities_object_at_frontier(raw: &Automerge, head: ChangeHash) -> Option<ObjId> {
+    let (value, id) = raw.get_at(ROOT, "entities", &[head]).ok()??;
     matches!(value, automerge::Value::Object(automerge::ObjType::Map)).then_some(id)
 }
 
@@ -1008,13 +989,12 @@ fn canonical_rfc3339(value: &str) -> bool {
     parsed.offset() == time::UtcOffset::UTC && parsed.nanosecond() % 1_000_000 == 0
 }
 
-pub(super) fn visitor_profile_change_only(
-    raw: &mut AutoCommit,
-    node: &ChangeNode,
+fn visitor_profile_change_only(
+    before: &HydratedValue,
+    after: &HydratedValue,
     person_id: &str,
 ) -> Result<(), &'static str> {
-    let (before_value, after_value) = CausalRootCache::default().change_views(raw, node)?;
-    let (Some(before_root), Some(after_root)) = (map_value(&before_value), map_value(&after_value))
+    let (Some(before_root), Some(after_root)) = (map_value(before), map_value(after))
     else {
         return Err("root is not a map");
     };
@@ -1041,6 +1021,7 @@ pub(super) fn visitor_profile_change_only(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn automation_change_allowed(
     raw: &mut AutoCommit,
     node: &ChangeNode,
