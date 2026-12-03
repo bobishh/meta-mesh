@@ -50,3 +50,11 @@ it("Given an outbox sequence outside admitted progress, when loading it, then re
       pending: { requestId: "request", hash: "hash", bytes: 1, object: "bytes", observedSequence } }, "storage")).toThrow()
   }
 })
+
+it("Given a caller-owned outbox, when parsing progress, then return an independent record", () => {
+  const pending = { requestId: "request", hash: "hash", bytes: 1, object: { ciphertext: "original" } }
+  const source = { ...emptyReplicaState("storage"), pending }
+  const parsed = parseReplicaState<{ ciphertext: string }>(source, "storage")
+  parsed.pending!.object.ciphertext = "modified"
+  expect(pending.object.ciphertext).toBe("original")
+})

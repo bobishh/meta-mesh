@@ -53,7 +53,7 @@ export type ReplicaPorts<Payload, Object, Receipt> = {
 
 export function emptyReplicaState<Object>(binding: string, cursor = 0, lastUploaded = ""): ReplicaState<Object> {
   const state: ReplicaState<Object> = { version: 1, binding, generation: 0, cursor, lastUploaded }
-  validateState(state, binding)
+  assertReplicaState(state, binding)
   return state
 }
 
@@ -64,12 +64,14 @@ const optionalToken = (value: unknown) => value === undefined || token(value)
 const maximumContentBytes = 16 * 1024 * 1024 - 16
 
 export function parseReplicaState<Object>(value: unknown, binding: string): ReplicaState<Object> {
-  const state = clone(value) as ReplicaState<Object>
-  validateState(state, binding)
+  const state = clone(value)
+  assertReplicaState<Object>(state, binding)
   return state
 }
 
-function validateState<Object>(state: ReplicaState<Object>, binding: string) {
+/** Validate progress metadata in place. The host owns validation of its opaque object payload. */
+export function assertReplicaState<Object>(value: unknown, binding: string): asserts value is ReplicaState<Object> {
+  const state = value as ReplicaState<Object>
   if (!state || state.version !== 1 || !token(state.binding) || state.binding !== binding ||
     !positiveCounter(state.generation) || !positiveCounter(state.cursor)) throw new Error("Invalid or changed replica binding")
   if (typeof state.lastUploaded !== "string" || state.lastUploaded.length > 128 ||
@@ -140,14 +142,14 @@ export class ReplicaEngine<Payload, Object, Receipt> {
   private async state(): Promise<ReplicaState<Object>> {
     await this.ports.guard()
     const state = clone(await this.ports.repository.read())
-    validateState(state, this.binding)
+    assertReplicaState(state, this.binding)
     await this.ports.guard()
     return state
   }
 
   private async commit(previous: ReplicaState<Object>, next: ReplicaState<Object>): Promise<ReplicaState<Object>> {
     const changed = { ...clone(next), generation: previous.generation + 1 }
-    validateState(changed, this.binding)
+    assertReplicaState(changed, this.binding)
     if (changed.cursor < previous.cursor) throw new Error("Replica cursor cannot move backwards")
     await this.ports.guard()
     await this.ports.repository.commit(previous.generation, changed)
