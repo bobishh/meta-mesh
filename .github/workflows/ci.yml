@@ -83,7 +83,6 @@ jobs:
       - name: Check TLC graphs against Rust and kill implementation mutants
         run: ./formal/check.sh
         env:
-          MATCH_MUTATIONS: skip
           GH_TOKEN: ${{ github.token }}
 
   verify:
