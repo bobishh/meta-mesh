@@ -303,11 +303,26 @@ impl VerifiedReceivedHistoryBaseline {
         mut policy: impl FnMut(crate::causal_admission::CausalContentChange<'_>) -> Result<(), String>,
     ) -> Result<crate::causal_admission::CausalAdmissionPlan, String> {
         crate::history_preparation::validate_application_policy_id(policy_id)?;
-        if policy_id != self.envelope.payload.admission_policy {
+        self.admit_tail_with_content(
+            input,
+            crate::history_preparation::HistoryPolicyVersions { current: policy_id, compatible: &[] },
+            &mut crate::causal_admission::ApplicationContent(&mut policy),
+        )
+    }
+
+    /// Apply application content rules to the signed tail of this verified basis.
+    pub fn admit_tail_with_content(
+        &self,
+        input: crate::causal_admission::CausalAdmissionInput,
+        versions: crate::history_preparation::HistoryPolicyVersions<'_>,
+        content: &mut dyn crate::causal_admission::AdmissionContent,
+    ) -> Result<crate::causal_admission::CausalAdmissionPlan, String> {
+        versions.validate()?;
+        if !versions.accepts(&self.envelope.payload.admission_policy) {
             return Err("History tail application policy does not match the verified basis".into());
         }
         let basis_hash = self.verify_tail_basis(&input)?;
-        crate::causal_admission::evaluate_causal_admission_from_history_basis(input, &basis_hash, &mut policy)
+        crate::causal_admission::evaluate_tail(input, &basis_hash, content)
     }
 
     fn verify_tail_basis(&self, input: &crate::causal_admission::CausalAdmissionInput) -> Result<String, String> {

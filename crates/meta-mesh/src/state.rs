@@ -94,6 +94,20 @@ pub struct WasmVerifiedHistoryPreparation {
     inner: Option<meta_mesh_core::history_preparation::VerifiedHistoryPreparation>,
 }
 
+impl WasmVerifiedReceivedHistoryBaseline {
+    /// Borrow the verified basis from an application policy linked into this WASM module.
+    pub fn verified_basis(&self) -> &meta_mesh_core::history_baseline::VerifiedReceivedHistoryBaseline {
+        &self.inner
+    }
+}
+
+impl WasmVerifiedHistoryPreparation {
+    /// Export a preparation obtained by applying application content rules.
+    pub fn from_verified(preparation: meta_mesh_core::history_preparation::VerifiedHistoryPreparation) -> Self {
+        Self { inner: Some(preparation) }
+    }
+}
+
 /// Native capture of the exact source evidence retained by a preparation.
 #[wasm_bindgen]
 pub struct WasmVerifiedHistoryArchiveCapture {
@@ -602,7 +616,7 @@ impl WasmStateCore {
         let source = strict_causal_input(source_raw)?;
         let signer: meta_mesh_core::history_preparation::HistoryPreparationSigner = strict_protocol_value(signer_raw)?;
         let preparation = meta_mesh_core::history_preparation::prepare_workspace_history(source, signer).map_err(js_error)?;
-        Ok(WasmVerifiedHistoryPreparation { inner: Some(preparation) })
+        Ok(WasmVerifiedHistoryPreparation::from_verified(preparation))
     }
 
     /// Prepare a bounded active-tail capture descended from an opaque,
@@ -620,7 +634,7 @@ impl WasmStateCore {
         let preparation = meta_mesh_core::history_preparation::prepare_workspace_history_from_basis(
             source, signer, &basis.inner,
         ).map_err(js_error)?;
-        Ok(WasmVerifiedHistoryPreparation { inner: Some(preparation) })
+        Ok(WasmVerifiedHistoryPreparation::from_verified(preparation))
     }
 
     /// Initial and parent-bound receivers borrow opaque Native handles through the generated class ABI.
@@ -668,12 +682,8 @@ impl WasmStateCore {
     #[wasm_bindgen(js_name = evaluateCausalAdmission)]
     pub fn evaluate_causal_admission(raw: JsValue) -> Result<JsValue, JsValue> {
         let input = strict_causal_input(raw)?;
-        let mut plan = meta_mesh_core::causal_admission::evaluate_causal_admission(input)
-            .map_err(js_error)?;
-        let document = std::mem::take(&mut plan.authorized_document);
-        let value = to_value(&plan)?;
-        set_authorized_document(&value, &document)?;
-        Ok(value)
+        causal_plan_to_value(meta_mesh_core::causal_admission::evaluate_causal_admission(input)
+            .map_err(js_error)?)
     }
 
     #[cfg(feature = "tincanban-policy")]
@@ -1914,7 +1924,7 @@ impl Default for WasmDeviceRouteCatalog {
 
 // serde-wasm-bindgen's struct adapter reads declared properties only. Route strict protocols
 // through a JSON value so serde's deny_unknown_fields applies at every v2 level.
-fn strict_causal_input(value: JsValue) -> Result<meta_mesh_core::causal_admission::CausalAdmissionInput, JsValue> {
+pub fn strict_causal_input(value: JsValue) -> Result<meta_mesh_core::causal_admission::CausalAdmissionInput, JsValue> {
     let source = protocol_object(value)?;
     let snapshot_key = JsValue::from_str("snapshot");
     let document_key = JsValue::from_str("document");
@@ -1950,7 +1960,7 @@ fn protocol_object(value: JsValue) -> Result<js_sys::Object, JsValue> {
     js_sys::Object::from_entries(js_sys::Object::entries(&object).as_ref())
 }
 
-fn strict_protocol_value<T: serde::de::DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
+pub fn strict_protocol_value<T: serde::de::DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
     let json: serde_json::Value = serde_wasm_bindgen::from_value(value).map_err(js_error)?;
     serde_json::from_value(json).map_err(js_error)
 }
@@ -1969,8 +1979,17 @@ fn from_value<T: serde::de::DeserializeOwned>(value: JsValue) -> Result<T, JsVal
     serde_wasm_bindgen::from_value(value).map_err(js_error)
 }
 
-#[cfg(feature = "tincanban-policy")]
-fn causal_extension_to_value(
+/// Keep large document byte buffers out of JS arrays of numbers.
+pub fn causal_plan_to_value(
+    mut plan: meta_mesh_core::causal_admission::CausalAdmissionPlan,
+) -> Result<JsValue, JsValue> {
+    let document = std::mem::take(&mut plan.authorized_document);
+    let value = to_value(&plan)?;
+    set_authorized_document(&value, &document)?;
+    Ok(value)
+}
+
+pub fn causal_extension_to_value(
     mut extension: meta_mesh_core::causal_admission::CausalAdmissionExtension,
 ) -> Result<JsValue, JsValue> {
     let document = std::mem::take(&mut extension.plan.authorized_document);
@@ -1980,7 +1999,6 @@ fn causal_extension_to_value(
     Ok(value)
 }
 
-#[cfg(feature = "tincanban-policy")]
 fn set_authorized_document(plan: &JsValue, document: &[u8]) -> Result<(), JsValue> {
     let bytes = Uint8Array::from(document);
     js_sys::Reflect::set(plan, &JsValue::from_str("authorizedDocument"), bytes.as_ref())?;
@@ -1995,7 +2013,7 @@ fn optional_value<T: serde::de::DeserializeOwned>(value: JsValue) -> Result<Opti
     }
 }
 
-fn to_value(value: &impl serde::Serialize) -> Result<JsValue, JsValue> {
+pub fn to_value(value: &impl serde::Serialize) -> Result<JsValue, JsValue> {
     value
         .serialize(
             &serde_wasm_bindgen::Serializer::new()
@@ -2025,6 +2043,6 @@ fn unsigned_integer(value: f64, message: &str) -> Result<u64, JsValue> {
     }
 }
 
-fn js_error(error: impl ToString) -> JsValue {
+pub fn js_error(error: impl ToString) -> JsValue {
     JsError::new(&error.to_string()).into()
 }

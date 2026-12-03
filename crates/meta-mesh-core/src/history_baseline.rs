@@ -28,7 +28,7 @@ pub const MAX_HISTORY_BASELINE_BYTES: usize = 64 * 1024;
 pub const MAX_HISTORY_BASIS_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
 pub const MAX_ATTESTED_HISTORY_BASELINE_BYTES: usize = 256 * 1024;
 
-fn legacy_admission_policy_supported(policy: &str) -> bool {
+pub(crate) fn legacy_admission_policy_supported(policy: &str) -> bool {
     matches!(policy, "mesh-causal-admission@1" | "mesh-causal-admission@2" | "mesh-causal-admission@3" | "mesh-causal-admission@4")
 }
 

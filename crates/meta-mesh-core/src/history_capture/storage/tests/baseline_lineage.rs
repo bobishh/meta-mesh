@@ -584,11 +584,19 @@ fn given_imported_item_without_transaction_metadata_when_reading_archived_versio
 #[test]
 fn alternate_application_policy_survives_cold_archive_restore_and_admits_its_tail() {
     use crate::{
-        causal_admission::CausalAdmissionStatus,
+        causal_admission::{AdmissionContent, CausalAdmissionStatus, CausalContentChange},
         history_baseline::{verify_received_owner_attested_history_baseline_with_policy,
             verify_received_owner_attested_peer_history_baseline_with_policy},
-        history_preparation::prepare_workspace_history_with_policy,
+        history_preparation::{HistoryPolicyVersions, prepare_workspace_history_with_content, prepare_workspace_history_with_policy},
     };
+
+    struct LockedReview<'a>(&'a str);
+    impl AdmissionContent for LockedReview<'_> {
+        fn rejection(&mut self, change: CausalContentChange<'_>) -> Result<Option<String>, String> {
+            assert_eq!(change.hash(), self.0);
+            Ok(Some("Review metadata is currently locked".into()))
+        }
+    }
 
     let policy = "field-notes@1";
     let source = fresh_source();
@@ -642,13 +650,15 @@ fn alternate_application_policy_survives_cold_archive_restore_and_admits_its_tai
     tail.snapshot.document = active.save();
     tail.records = vec![proof(&tail, &signer, &[152; 32], vec![tail_hash.clone()])];
     assert!(received.admit_tail(tail.clone()).is_err());
-    let next = prepare_workspace_history_with_policy(tail, signer, Some(&received), policy, |change| {
-        assert_eq!(change.change().hash().to_string(), tail_hash);
-        Err("Review metadata is currently locked".into())
-    }).unwrap();
+    let mut rules = LockedReview(&tail_hash);
+    let upgraded = HistoryPolicyVersions { current: "field-notes@2", compatible: &[policy] };
+    assert!(received.admit_tail_with_content(
+        tail.clone(), HistoryPolicyVersions { current: upgraded.current, compatible: &[] }, &mut rules,
+    ).is_err());
+    let next = prepare_workspace_history_with_content(tail, signer, Some(&received), upgraded, &mut rules).unwrap();
     assert!(next.admission().decisions.iter().any(|entry| entry.hash == tail_hash && entry.status ==
         CausalAdmissionStatus::Quarantined { reason: "Review metadata is currently locked".into() }));
-    assert_eq!(next.admission_policy(), policy);
+    assert_eq!(next.admission_policy(), "field-notes@2");
 }
 
 #[test]

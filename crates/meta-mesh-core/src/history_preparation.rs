@@ -2,8 +2,8 @@
 use crate::{
     DEFAULT_SIGNATURE_DOMAIN, DeviceCertificate, PublicIdentity, WorkspaceAuthority,
     causal_admission::{
-        CausalAdmissionInput, CausalAdmissionPlan, CausalContentChange,
-        evaluate_causal_admission_with_policy,
+        AdmissionContent, ApplicationContent, CausalAdmissionInput, CausalAdmissionPlan,
+        CausalContentChange, evaluate_causal_history,
     },
     certificate_hash, verify_device_certificate_chain,
 };
@@ -21,6 +21,30 @@ pub struct HistoryPreparationSigner {
     pub person_id: String,
     pub device_id: String,
     pub certificates: Vec<DeviceCertificate>,
+}
+
+/// Policy identifiers selected by the application that owns the content rules.
+#[derive(Clone, Copy)]
+pub struct HistoryPolicyVersions<'a> {
+    /// Policy recorded in new history captures.
+    pub current: &'a str,
+    /// Additional verified archive versions the current rules can extend.
+    pub compatible: &'a [&'a str],
+}
+
+impl HistoryPolicyVersions<'_> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        for id in std::iter::once(self.current).chain(self.compatible.iter().copied()) {
+            if !crate::history_baseline::legacy_admission_policy_supported(id) {
+                validate_application_policy_id(id)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn accepts(&self, id: &str) -> bool {
+        self.current == id || self.compatible.contains(&id)
+    }
 }
 
 /// Not deserializable or host-constructible. This token is not baseline activation
@@ -89,15 +113,34 @@ pub fn prepare_workspace_history_with_policy(
     signer: HistoryPreparationSigner,
     basis: Option<&crate::history_baseline::VerifiedReceivedHistoryBaseline>,
     policy_id: &str,
-    policy: impl FnMut(CausalContentChange<'_>) -> Result<(), String>,
+    mut policy: impl FnMut(CausalContentChange<'_>) -> Result<(), String>,
 ) -> Result<VerifiedHistoryPreparation, String> {
     validate_application_policy_id(policy_id)?;
+    prepare_workspace_history_with_content(
+        source, signer, basis,
+        HistoryPolicyVersions { current: policy_id, compatible: &[] },
+        &mut ApplicationContent(&mut policy),
+    )
+}
+
+/// Prepare capture after applying full application content rules. The basis
+/// handle verifies the imported root and authority before evaluating its tail.
+pub fn prepare_workspace_history_with_content(
+    source: CausalAdmissionInput,
+    signer: HistoryPreparationSigner,
+    basis: Option<&crate::history_baseline::VerifiedReceivedHistoryBaseline>,
+    versions: HistoryPolicyVersions<'_>,
+    content: &mut dyn AdmissionContent,
+) -> Result<VerifiedHistoryPreparation, String> {
     validate_source_bounds(&source)?;
     let admission = match basis {
-        Some(basis) => basis.admit_tail_with_policy(source.clone(), policy_id, policy)?,
-        None => evaluate_causal_admission_with_policy(source.clone(), policy)?,
+        Some(basis) => basis.admit_tail_with_content(source.clone(), versions, content)?,
+        None => {
+            versions.validate()?;
+            evaluate_causal_history(source.clone(), content)?
+        }
     };
-    finish_preparation(source, signer, admission, policy_id)
+    finish_preparation(source, signer, admission, versions.current)
 }
 
 /// Prepare a new bounded history capture from a Native-verified compact basis.

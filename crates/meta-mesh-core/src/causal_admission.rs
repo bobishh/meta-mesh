@@ -217,7 +217,7 @@ impl CausalQuarantine<'_> {
     }
 }
 
-struct ApplicationContent<'a>(&'a mut WorkspaceContentPolicy<'a>);
+pub(crate) struct ApplicationContent<'a>(pub(crate) &'a mut WorkspaceContentPolicy<'a>);
 
 impl AdmissionContent for ApplicationContent<'_> {
     fn rejection(&mut self, change: CausalContentChange<'_>) -> Result<Option<String>, String> {
@@ -399,18 +399,8 @@ pub fn evaluate_authored_automation_change(
     Ok(proof)
 }
 
-/// Admit only changes causally descended from a Native-verified compact
-/// history basis. The basis hash is supplied only by the opaque receiver
-/// handle; ordinary callers must use full-history admission.
-pub(crate) fn evaluate_causal_admission_from_history_basis(
-    input: CausalAdmissionInput,
-    trusted_basis_hash: &str,
-    policy: &mut WorkspaceContentPolicy<'_>,
-) -> Result<CausalAdmissionPlan, String> {
-    evaluate_tail(input, trusted_basis_hash, &mut ApplicationContent(policy))
-}
-
-fn evaluate_tail(
+/// The basis hash comes from an opaque verified history receiver.
+pub(crate) fn evaluate_tail(
     input: CausalAdmissionInput,
     trusted_basis_hash: &str,
     content: &mut dyn AdmissionContent,
