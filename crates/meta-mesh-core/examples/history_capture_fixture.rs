@@ -1,5 +1,5 @@
 //! Reproduce the cross-runtime Native capture vector. Prints public test data only.
-//! cargo run -p meta-mesh-core --example history_capture_fixture > packages/mesh-replication/fixtures/history-capture-v1.json
+//! cargo run -p meta-mesh-core --features tincanban-policy --example history_capture_fixture > packages/mesh-replication/fixtures/history-capture-v1.json
 use automerge::{ActorId, AutoCommit, ROOT, transaction::Transactable};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meta_mesh_core::{

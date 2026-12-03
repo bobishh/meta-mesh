@@ -104,15 +104,19 @@ jobs:
           rustup toolchain install 1.98.0 --profile minimal --target wasm32-unknown-unknown
           cargo install wasm-bindgen-cli --version 0.2.118 --locked
       - run: npm ci
-      - run: cargo test --workspace
+      - run: cargo test --workspace --features meta-mesh-core/tincanban-policy
       - name: Verify the native core without the Tincanban compatibility policy
-        run: cargo test --locked -p meta-mesh-core --no-default-features
+        run: cargo test --locked -p meta-mesh-core
       - run: cargo test --manifest-path crates/meta-mesh-native/Cargo.toml
       - run: cargo test --manifest-path crates/meta-mesh-mobile/Cargo.toml
       - name: Verify generated Swift and Kotlin bindings
         run: |
           ./scripts/generate-mobile-bindings.sh
           git diff --exit-code -- crates/meta-mesh-mobile/generated
+      - name: Verify the shared browser policy without the Tincanban adapter
+        run: |
+          node scripts/verify-policy-deps.mjs
+          cargo +1.98.0 check --locked -p meta-mesh-policy --no-default-features --target wasm32-unknown-unknown
       - name: Generate browser WASM bindings
         run: ./scripts/build-wasm.sh
       - name: Save CI-built browser SDK artifacts

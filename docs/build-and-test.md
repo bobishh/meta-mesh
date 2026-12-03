@@ -8,7 +8,8 @@ Run commands from the repository root. Use Node.js 22 for the browser SDK and a 
 npm ci
 npm run check
 npm test
-cargo test --workspace
+cargo test --workspace --features meta-mesh-core/tincanban-policy
+cargo test --locked -p meta-mesh-core
 cargo test --manifest-path crates/meta-mesh-native/Cargo.toml
 cargo test --manifest-path crates/meta-mesh-mobile/Cargo.toml
 ```
@@ -28,6 +29,10 @@ one in-flight initialization across callers and allows a retry after failure.
 Synchronous initialization rejects while asynchronous initialization is pending.
 Existing direct-path consumers can still find the original `wasm/meta_mesh.js` files.
 Use package entry points for new clients.
+
+The Rust `meta-mesh-policy` crate builds the shared browser bindings by default.
+`build-wasm.sh` selects `tincanban-policy` when it builds the checked-in browser
+artifact so existing Tincanban clients can keep using their history policy.
 
 Install LLVM and LLD with WASM support, then rebuild both artifacts and check their public API.
 

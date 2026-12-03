@@ -3,7 +3,6 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-declaration_path="packages/mesh-transport/wasm/meta_mesh.d.ts"
 tracked_api=$(mktemp)
 generated_api=$(mktemp)
 
@@ -20,6 +19,10 @@ stable_api() {
 }
 
 cd "$repo_root"
-git show "HEAD:$declaration_path" | stable_api > "$tracked_api"
-stable_api < "$declaration_path" > "$generated_api"
-diff -u "$tracked_api" "$generated_api"
+for declaration in meta_mesh.d.ts policy/meta_mesh_policy.d.ts
+do
+  declaration_path="packages/mesh-transport/wasm/$declaration"
+  git show "HEAD:$declaration_path" | stable_api > "$tracked_api"
+  stable_api < "$declaration_path" > "$generated_api"
+  diff -u "$tracked_api" "$generated_api"
+done

@@ -70,7 +70,7 @@ A client loads earlier entity versions explicitly through their bounded index pa
 Create a fresh current-policy vector while keeping committed historical fixtures available to exercise older formats.
 
 ```sh
-cargo run --locked -p meta-mesh-core --example history_capture_fixture > /tmp/history-capture-current.json
+cargo run --locked -p meta-mesh-core --features tincanban-policy --example history_capture_fixture > /tmp/history-capture-current.json
 ```
 
 [Browser interop tests](../packages/mesh-replication/src/historyCaptureInterop.test.ts) exercise lazy original reads, original signatures, WASM reclassification, and exact encrypted-journal resume. The SDK and Rust coverage tests share signed vectors for 1, 64, 65, 512, 513, and 4,101 objects. The native suite also exercises a lazy 100,000-object set.
@@ -78,5 +78,5 @@ cargo run --locked -p meta-mesh-core --example history_capture_fixture > /tmp/hi
 The [native verification example](../crates/meta-mesh-core/examples/history_archive_verify.rs) can drive a consumer's HTTP acceptance suite. It accepts up to 32 MiB on stdin, runs preparation through coverage, and joins the verified basis to the original archive. The optional initial-proposal request returns the payload and verifies the externally signed envelope. Signing keys stay with the caller. Activation requires the application transaction and verified evidence described above.
 
 ```sh
-cargo build -p meta-mesh-core --example history_archive_verify
+cargo build -p meta-mesh-core --features tincanban-policy --example history_archive_verify
 ```

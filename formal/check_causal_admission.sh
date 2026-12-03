@@ -81,7 +81,7 @@ run_case CausalAdmission_forgetting_quarantine ForgettingQuarantine
 
 conformance_log="$LOG_DIR/rust-conformance.log"
 if MESH_TLC_CAUSAL_ADMISSION_GRAPH="$GRAPH_DIR/CausalAdmission.json" \
-    cargo test --locked -p meta-mesh-core --test tlc_causal_admission -- --ignored --nocapture \
+    cargo test --locked -p meta-mesh-core --features tincanban-policy --test tlc_causal_admission -- --ignored --nocapture \
     >"$conformance_log" 2>&1; then
   tail -n 14 "$conformance_log"
 else

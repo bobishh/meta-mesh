@@ -5,7 +5,6 @@ edition = "2024"
 publish = false
 
 [features]
-default = ["tincanban-policy"]
 tincanban-policy = []
 wasm = ["automerge/wasm"]
 
