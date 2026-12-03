@@ -18,22 +18,20 @@ pub enum WorkspaceRole {
     Automation,
 }
 
-/// Bounded authority for an automation integration on one existing board.
-/// Automation can use ordinary standing workspace membership, an issuer-bound
-/// standing approval, or a legacy grant with a Unix expiry in milliseconds.
+/// Signed application claims and the protocol fields that bind their authority.
+/// Content policy interprets the claims. MetaMesh verifies their signature,
+/// lifetime and issuer or workspace membership.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AutomationGrantScope {
-    pub version: u8,
-    pub board_id: String,
-    pub columns: AutomationGrantColumns,
-    pub field_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<AutomationServiceBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub membership: Option<AutomationMembershipBinding>,
+    #[serde(flatten)]
+    claims: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,58 +49,24 @@ pub struct AutomationServiceBinding {
     pub issuer_key_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AutomationGrantColumns {
-    pub lead: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub applied: Option<String>,
-    pub interview: String,
-    pub rejected: String,
-}
-
 impl AutomationGrantScope {
+    /// Application fields retained in the signed scope object.
+    pub fn claims(&self) -> &serde_json::Map<String, serde_json::Value> {
+        &self.claims
+    }
+
     pub fn is_expired_at(&self, now_ms: i128) -> bool {
         self.expires_at
             .is_some_and(|expiry| i128::from(expiry) <= now_ms)
     }
 
     fn validate(&self) -> Result<(), String> {
-        let mut columns = vec![
-            &self.columns.lead,
-            &self.columns.interview,
-            &self.columns.rejected,
-        ];
-        if let Some(applied) = &self.columns.applied {
-            columns.push(applied);
-        }
-        let distinct = columns
-            .iter()
-            .collect::<std::collections::HashSet<_>>()
-            .len()
-            == columns.len();
-        if !distinct
-            || !matches!(self.version, 1 | 2)
-            || self.board_id.is_empty()
-            || columns.iter().any(|id| id.is_empty())
-            || columns[0] == columns[1]
-            || columns[0] == columns[2]
-            || columns[1] == columns[2]
-            || self.field_ids.len() > 128
-            || self.field_ids.iter().any(String::is_empty)
-        {
-            return Err("Invalid automation grant scope".to_string());
-        }
         match (&self.service, &self.membership, self.expires_at) {
             (None, None, Some(_)) => {}
             (Some(service), None, None) if service.valid() => {}
             (None, Some(membership), None)
                 if membership.version == 1 && valid_automation_definition_id(&membership.definition_id) => {}
             _ => return Err("Invalid automation grant lifetime".to_string()),
-        }
-        let mut fields = std::collections::HashSet::new();
-        if self.field_ids.iter().any(|field| !fields.insert(field)) {
-            return Err("Invalid automation grant scope".to_string());
         }
         Ok(())
     }
@@ -2735,22 +2699,50 @@ mod tests {
     }
 
     #[test]
-    fn automation_grants_require_exact_bounded_scope_and_preserve_legacy_shape() {
+    fn default_grant_reader_verifies_and_preserves_opaque_application_claims() {
+        let seed = [91; 32];
+        let (owner, _, _, certificates) = authority(seed, [92; 32]);
+        let owner = PublicIdentity {
+            person_id: owner.person_id,
+            public_key: owner.public_key,
+            display_name: "Inventory owner".into(),
+        };
+        let signed = sign_json_envelope(
+            &seed,
+            serde_json::json!({
+                "kind": "workspace-grant", "version": 1, "grantId": "inventory-grant",
+                "workspaceId": "inventory", "personId": "inventory-participant", "role": "automation",
+                "automation": { "datasetId": "warehouse", "action": "verify-stock", "expiresAt": 1_900_000_000_000_u64 },
+            }),
+            &owner.person_id,
+            DEFAULT_SIGNATURE_DOMAIN,
+        )
+        .unwrap();
+        let wire = serde_json::to_value(signed).unwrap();
+        let grant: WorkspaceGrant =
+            serde_json::from_value(wire.clone()).expect("application claims must deserialize");
+        assert_eq!(serde_json::to_value(&grant).unwrap(), wire);
+        assert_eq!(
+            verify_workspace_grant(&grant, "inventory", "inventory-participant", &owner, &certificates).unwrap(),
+            WorkspaceRole::Automation,
+        );
+        let mut tampered = wire;
+        tampered["payload"]["automation"]["action"] = serde_json::json!("delete-stock");
+        let tampered: WorkspaceGrant = serde_json::from_value(tampered).unwrap();
+        assert!(verify_workspace_grant(
+            &tampered, "inventory", "inventory-participant", &owner, &certificates,
+        ).is_err());
+    }
+
+    #[test]
+    fn automation_grants_require_the_correct_role_and_one_lifetime() {
         let (owner, _owner_device_seed, owner_device_id, owner_certificates) =
             authority([91; 32], [92; 32]);
         let scope = AutomationGrantScope {
-            version: 1,
-            board_id: "job-board".into(),
-            columns: AutomationGrantColumns {
-                applied: None,
-                lead: "lead".into(),
-                interview: "interview".into(),
-                rejected: "rejected".into(),
-            },
-            field_ids: vec!["source".into(), "decision".into()],
             expires_at: Some(1_800_000_000_000),
             service: None,
             membership: None,
+            claims: serde_json::from_value(serde_json::json!({"datasetId": "warehouse"})).unwrap(),
         };
         let payload = WorkspaceGrantPayload {
             kind: "workspace-grant".into(),
@@ -2800,7 +2792,7 @@ mod tests {
         );
 
         let mut invalid_scope = scope;
-        invalid_scope.columns.interview = invalid_scope.columns.lead.clone();
+        invalid_scope.expires_at = None;
         let invalid_payload = WorkspaceGrantPayload {
             automation: Some(invalid_scope),
             ..payload
@@ -3017,18 +3009,10 @@ mod tests {
             role: WorkspaceRole::Automation,
             access_epoch: Some(7),
             automation: Some(AutomationGrantScope {
-                version: 1,
-                board_id: "board".into(),
-                columns: AutomationGrantColumns {
-                    applied: None,
-                    lead: "lead".into(),
-                    interview: "interview".into(),
-                    rejected: "rejected".into(),
-                },
-                field_ids: vec![],
                 expires_at: Some(101),
                 service: None,
                 membership: None,
+                claims: serde_json::Map::new(),
             }),
         };
         let grant = signed_grant(&[93; 32], &owner.person_id, &payload);
@@ -3081,7 +3065,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod applied_grant_tests {
+mod automation_lifetime_tests {
     #[test]
     fn standing_automation_approval_has_an_explicit_pinned_issuer() {
         let value = serde_json::json!({
@@ -3103,20 +3087,6 @@ mod applied_grant_tests {
         let mut unpinned = value;
         unpinned["service"]["issuerKeyId"] = serde_json::json!("");
         let scope: super::AutomationGrantScope = serde_json::from_value(unpinned).unwrap();
-        assert!(scope.validate().is_err());
-    }
-
-    #[test]
-    fn optional_applied_column_is_a_distinct_signed_binding() {
-        let value = serde_json::json!({ "version": 1, "boardId": "board",
-            "columns": { "lead": "lead", "applied": "applied", "interview": "interview", "rejected": "rejected" },
-            "fieldIds": ["source"], "expiresAt": 1900000000000_u64 });
-        let scope: super::AutomationGrantScope =
-            serde_json::from_value(value.clone()).expect("Applied binding must deserialize");
-        assert!(scope.validate().is_ok());
-        let mut invalid = value;
-        invalid["columns"]["applied"] = serde_json::json!("lead");
-        let scope: super::AutomationGrantScope = serde_json::from_value(invalid).unwrap();
         assert!(scope.validate().is_err());
     }
 }

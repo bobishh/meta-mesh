@@ -78,7 +78,7 @@ pub use authority_flow::{
     OwnershipAuthorityFlowInput, OwnershipAuthorityFlowPlan, plan_ownership_authority_flow,
 };
 pub use authorization::{
-    AUTOMATION_SERVICE_CREDENTIAL_DOMAIN, AuthorizedWorkspaceChange, AutomationCredentialBinding, AutomationGrantColumns,
+    AUTOMATION_SERVICE_CREDENTIAL_DOMAIN, AuthorizedWorkspaceChange, AutomationCredentialBinding,
     AutomationGrantScope, AutomationMembershipBinding, AutomationOperationBinding, AutomationOperationEvidence, AutomationOperationKind,
     AutomationServiceBinding, AutomationServiceCredential,
     AutomationServiceCredentialPayload, IncomingWorkspaceChangeAuthorization, ScopedWorkspaceGrantPayload,

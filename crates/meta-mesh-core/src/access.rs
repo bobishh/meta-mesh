@@ -213,7 +213,7 @@ fn resolve_access(
 mod tests {
     use super::*;
     use crate::{
-        AutomationGrantColumns, AutomationGrantScope, DeviceCertificatePayload,
+        AutomationGrantScope, DeviceCertificatePayload,
         WorkspaceGrantPayload, public_key_from_seed, sign_device_certificate, sign_json_envelope,
     };
 
@@ -245,20 +245,9 @@ mod tests {
             public_key: owner_public,
             certificates: vec![],
         };
-        let scope = AutomationGrantScope {
-            version: 1,
-            board_id: "board".into(),
-            columns: AutomationGrantColumns {
-                applied: None,
-                lead: "lead".into(),
-                interview: "interview".into(),
-                rejected: "rejected".into(),
-            },
-            field_ids: vec![],
-            expires_at: Some(101),
-            service: None,
-            membership: None,
-        };
+        let scope: AutomationGrantScope = serde_json::from_value(serde_json::json!({
+            "expiresAt": 101,
+        })).unwrap();
         let payload = WorkspaceGrantPayload {
             kind: "workspace-grant".into(),
             version: 1,
@@ -316,7 +305,7 @@ mod tests {
     #[test]
     fn standing_automation_signed_access_expires_and_is_scope_bound() {
         use crate::{
-            AUTOMATION_SERVICE_CREDENTIAL_DOMAIN, AutomationServiceBinding,
+            AUTOMATION_SERVICE_CREDENTIAL_DOMAIN,
             AutomationServiceCredentialPayload,
         };
 
@@ -359,24 +348,9 @@ mod tests {
             person_id: actor_person_id.clone(),
             role: WorkspaceRole::Automation,
             access_epoch: Some(1),
-            automation: Some(AutomationGrantScope {
-                version: 1,
-                board_id: "board".into(),
-                columns: AutomationGrantColumns {
-                    applied: None,
-                    lead: "lead".into(),
-                    interview: "interview".into(),
-                    rejected: "rejected".into(),
-                },
-                field_ids: vec![],
-                expires_at: None,
-                service: Some(AutomationServiceBinding {
-                    version: 1,
-                    definition_id: "job-search".into(),
-                    issuer_key_id: issuer_key_id.clone(),
-                }),
-                membership: None,
-            }),
+            automation: Some(serde_json::from_value(serde_json::json!({
+                "service": { "version": 1, "definitionId": "job-search", "issuerKeyId": issuer_key_id },
+            })).unwrap()),
         };
         let proof = sign_json_envelope(
             &owner_seed,

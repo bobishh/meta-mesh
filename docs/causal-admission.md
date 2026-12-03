@@ -63,10 +63,11 @@ checks signed provenance and builds the admitted projection. Applications
 using `HistoryPolicyVersions` can specify which historical policy IDs their
 current rules can safely extend.
 
-An application can use `verify_scoped_workspace_grant` with its own automation
-scope type. MetaMesh checks the workspace, participant and owner signature before
-calling the application's scope validator. The application still decides which
-operations are authorized by its current policy.
+MetaMesh verifies the workspace, participant, owner signature, and lifetime or
+issuer binding of an Automation grant. It retains the remaining signed scope
+fields as application claims. The application validates those claims and
+decides which operations they authorize. An application can also use
+`verify_scoped_workspace_grant` with its own typed scope and validator.
 
 New editor transactions include `authorityGrantHash` in their Automerge message:
 base64url SHA-256 of the canonical JSON of the complete signed grant envelope.
