@@ -129,6 +129,18 @@ export async function readBlobRange(store: MeshStore, name: string, descriptor: 
   }
   const manifest = readManifest(raw, descriptor.blobId)
   if (manifest.size !== descriptor.size) throw new Error("Stored blob size mismatch")
+  // Older manifests have no per-chunk digests. Authenticate the bounded
+  // retained file before handing any slice to a peer.
+  if (manifest.size <= 8 * 1024 * 1024 &&
+    await store.get(name, chunkKey(manifest, 0) + ":digest") === undefined) {
+    const bytes = await collectStoredBlob(store, name, descriptor.blobId)
+    if (!bytes) return undefined
+    return (async function* () {
+      for (let start = offset; start < plan.end; start += BLOB_CHUNK_BYTES) {
+        yield bytes.slice(start, Math.min(start + BLOB_CHUNK_BYTES, plan.end))
+      }
+    })()
+  }
   return (async function* () {
     for (let index = plan.firstChunk; index < plan.endChunk; index++) {
       const key = chunkKey(manifest, index)

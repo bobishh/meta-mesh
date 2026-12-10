@@ -144,3 +144,20 @@ it("Given publication commits but its response is lost, when cleanup runs, then 
   await expect(f.blobs.putStream(f.descriptor, source(f.bytes))).rejects.toThrow("Publication response lost")
   expect(Buffer.compare((await new MeshBlobStore(f.storage).getVerified(f.descriptor))!, f.bytes)).toBe(0)
 })
+
+it("authenticates a retained range before serving a file stored without chunk digests", async () => {
+  const f = await fixture()
+  await f.blobs.putStream(f.descriptor, source(f.bytes))
+  const records = await f.storage.list<unknown>("blobs")
+  for (const { key } of records.filter(record => record.key.endsWith(":digest"))) {
+    await f.storage.delete("blobs", key)
+  }
+  const range = await f.blobs.readRange(f.descriptor, BLOB_CHUNK_BYTES - 2, 4)
+  const parts: number[] = []
+  for await (const bytes of range!) parts.push(...bytes)
+  expect(parts).toEqual([71, 71, 71, 71])
+
+  const chunk = records.find(record => record.value instanceof Uint8Array)!
+  await f.storage.put("blobs", chunk.key, new Uint8Array(BLOB_CHUNK_BYTES))
+  await expect(f.blobs.readRange(f.descriptor, BLOB_CHUNK_BYTES, 2)).rejects.toThrow(/digest|match/i)
+})
