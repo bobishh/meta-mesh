@@ -30,6 +30,11 @@ pub trait AppAuthority {
     /// scoped writers. The evaluator may update policy state during a replay.
     fn admission_content(&mut self) -> &mut dyn AdmissionContent;
 
+    /// Products with visitor-authored changes must restrict them in admission.
+    fn allows_visitor_changes(&self) -> bool {
+        false
+    }
+
     fn project_state(&self, admitted_document: &[u8]) -> Result<Self::State, Self::Error>;
 
     fn public_projection(

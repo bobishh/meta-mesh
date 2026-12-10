@@ -15,8 +15,9 @@ use automerge::{ActorId, AutoCommit, Change, transaction::CommitOptions};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as BASE64};
 use meta_mesh_core::{
     DEFAULT_SIGNATURE_DOMAIN, WorkspaceAuthority, WorkspaceChangeAuthorizationPayload,
-    WorkspaceWriteAuthorizationSnapshot, admit_mesh_peer, admit_workspace_change_authorization,
+    WorkspaceWriteAuthorizationSnapshot, admit_mesh_peer,
     authority::{WorkspaceDeparture, verify_workspace_departure},
+    authorization::admit_workspace_change_candidate,
     blob::{
         BLOB_CHUNK_BYTES, BlobDescriptor, decrypt_blob_chunk, derive_rusty_blob_chunk,
         encrypt_blob_chunk,
@@ -551,7 +552,7 @@ where
         let (plan, _) = next
             .replica
             .receive(&frame, &mut self.app, &self.archive, now_ms)?;
-        if admit_workspace_change_authorization(
+        if admit_workspace_change_candidate(
             proof,
             &next.replica.snapshot,
             &proof.signed.payload.hashes,

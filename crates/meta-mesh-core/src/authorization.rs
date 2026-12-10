@@ -306,6 +306,19 @@ pub fn admit_workspace_change_authorization(
     admit_with_context(incoming, &context, needed_hashes)
 }
 
+/// Verifies a candidate for product admission, including a scoped visitor.
+/// A candidate may be committed only after the product admits the exact change.
+pub fn admit_workspace_change_candidate(
+    incoming: &IncomingWorkspaceChangeAuthorization,
+    snapshot: &WorkspaceWriteAuthorizationSnapshot,
+    needed_hashes: &[String],
+    now_ms: i128,
+) -> Result<Vec<AuthorizedWorkspaceChange>, String> {
+    let context = ValidatedWorkspaceWriteAuthorizationContext::from_snapshot(snapshot, now_ms)?;
+    let needed = needed_hashes.iter().collect();
+    admit_with_needed_for_causal(incoming, &context, &needed, true)
+}
+
 /// Validates one authority snapshot for the entire batch. No partial result is
 /// returned when any proof fails, including on an empty batch with invalid context.
 pub fn admit_workspace_change_authorizations(

@@ -145,6 +145,7 @@ impl Replica {
                 .as_ref()
                 .is_some_and(|grant| grant.payload.role == meta_mesh_core::WorkspaceRole::Visitor)
                 && proof.signed.payload.person_id != self.snapshot.expected_current_owner.person_id
+                && !app.allows_visitor_changes()
             {
                 return Err("Replica access cannot authorize product changes".into());
             }
