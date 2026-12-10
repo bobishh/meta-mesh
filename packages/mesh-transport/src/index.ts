@@ -3,6 +3,8 @@ import { MeshReadBudget } from "./readBudget"
 export type IrohStream = {
   send(bytes: Uint8Array): Promise<void>
   read(maximumBytes?: number): Promise<Uint8Array>
+  /** Incremental raw read. An empty result means EOF. */
+  readSome?(maximumBytes: number): Promise<Uint8Array>
   readPairingFrame(maximumBytes?: number): Promise<Uint8Array>
   readPairingFrameAdmitted?(maximumBytes: number, admit: (frameLimit: number) => Promise<void>): Promise<Uint8Array>
   readPairingOrRawPrefixAdmitted?(prefix: Uint8Array, maximumRawBytes: number, maximumFrameBytes: number,
@@ -70,6 +72,8 @@ export type MeshStream = {
   send(bytes: Uint8Array): Promise<void>
   /** Bounded pairing frame read; omission uses the core profile. */
   read(maximumBytes?: number): Promise<Uint8Array>
+  /** Incremental raw read. An empty result means EOF. */
+  readSome?(maximumBytes: number): Promise<Uint8Array>
   /** Finite raw read for non-pairing protocols; caller limits only tighten profile cap. */
   readRaw?: (maximumBytes?: number) => Promise<Uint8Array>
   /** Detect one explicit raw protocol prefix; all other input uses bounded pairing framing. */
@@ -185,7 +189,7 @@ export function meshNetworkConnection(connection: IrohConnection,
   }
   const stream = (value: IrohStream): MeshStream => {
     const reset = value.reset
-    const boundedRead = async (maximumBytes: number | undefined, pairing: boolean | "mixed", prefix?: Uint8Array) => {
+    const boundedRead = async (maximumBytes: number | undefined, pairing: boolean | "mixed" | "incremental", prefix?: Uint8Array) => {
       if (maximumBytes !== undefined && (!Number.isInteger(maximumBytes) || maximumBytes < 0 || maximumBytes > 0xffff_ffff)) {
         throw new RangeError("Invalid stream read limit")
       }
@@ -212,7 +216,9 @@ export function meshNetworkConnection(connection: IrohConnection,
           admitted = true
           return lease.reserve(Math.max(frameLimit, headerLimit), frameLimit > headerLimit)
         }
-        const read = pairing === "mixed"
+        const read = pairing === "incremental"
+          ? value.readSome!(limit)
+          : pairing === "mixed"
           ? value.readPairingOrRawPrefixAdmitted
             ? value.readPairingOrRawPrefixAdmitted(prefix ?? new Uint8Array(), limit, hardReadLimit, admit)
             : value.readPairingOrRawPrefix
@@ -253,6 +259,7 @@ export function meshNetworkConnection(connection: IrohConnection,
     return {
       read: maximumBytes => boundedRead(maximumBytes, true),
       readRaw: maximumBytes => boundedRead(maximumBytes, false),
+      ...(value.readSome ? { readSome: (maximumBytes: number) => boundedRead(maximumBytes, "incremental") } : {}),
       readPairingOrRawPrefix: (prefix, maximumRawBytes) => {
         if (maximumRawBytes !== undefined && (!Number.isInteger(maximumRawBytes) || maximumRawBytes < 0 || maximumRawBytes > 0xffff_ffff)) {
           throw new RangeError("Invalid raw stream read limit")

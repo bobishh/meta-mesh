@@ -66,7 +66,7 @@ it("Given a sealed archive object, when uploaded, then use its separate namespac
   expect(await remote.upload(f.sealed.object, "archive-request-00000001")).toEqual(signed)
   expect(fetcher).toHaveBeenCalledTimes(1)
   const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit]
-  expect(url).toBe(`https://rusty.example/v2/scopes/opaque-scope/archives/${f.sealed.ciphertextId}?writerVersion=2`)
+  expect(url).toBe(`https://rusty.example/v2/scopes/opaque-scope/archives/${f.sealed.ciphertextId}`)
   expect(new Headers(init.headers).get("Authorization")).toBe(`Bearer ${f.access.writeToken}`)
   expect(new Headers(init.headers).get("X-Rusty-Request-Id")).toBe("archive-request-00000001")
   expect(JSON.parse(init.body as string)).toEqual(f.sealed.object)

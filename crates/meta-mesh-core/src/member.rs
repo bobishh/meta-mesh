@@ -178,8 +178,11 @@ pub fn verify_workspace_member_bundle(
             public_key: owner_public_key.clone(),
             certificates: owner_certificates.clone(),
         }];
-        if grant.as_ref().and_then(|grant| grant.payload.automation.as_ref())
-            .is_none_or(|scope| scope.membership.is_none()) {
+        if grant
+            .as_ref()
+            .and_then(|grant| grant.payload.automation.as_ref())
+            .is_none_or(|scope| scope.membership.is_none())
+        {
             authorities.extend(opts.owner_history);
         }
         authorities

@@ -74,7 +74,7 @@ it.skipIf(!rustyBinary).each(["original", "current"])("Given a current Identity 
       certificates: [owner.certificate], ensureCurrent: () => {}, getManagementCapability: async () => undefined,
       ensureManagementCurrent: () => {}, signAuthorization: signOwner, journal: createMemoryEnrollmentJournal(),
     })
-    await enrollment.enroll({ minimumWriterVersion: 2, allowLegacyUnmanagedScope: true })
+    await enrollment.enroll({ allowLegacyUnmanagedScope: true })
     const scopeAuthority = {
       genesis: await signEnvelope(oldDevice.privateKey, {
         kind: "scope-genesis", version: 1, scopeId: workspaceId,
@@ -206,7 +206,7 @@ it.skipIf(!rustyBinary)("Given an approved service, When its SDK acquires a Rust
       access: { origin, scopeId, servicePublicKey, readToken, writeToken }, certificates: [owner.certificate],
       ensureCurrent: () => {}, ensureManagementCurrent: () => {}, getManagementCapability: async () => undefined,
       journal: createMemoryEnrollmentJournal(),
-    }).enroll({ minimumWriterVersion: 2, allowLegacyUnmanagedScope: true })
+    }).enroll({ allowLegacyUnmanagedScope: true })
     const scopeAuthority = { genesis: await signOwner({
       kind: "scope-genesis", version: 1, scopeId: workspaceId, controlEpoch: 1, creator: {
         personId: owner.identity.personId, publicKey: owner.identity.publicKey, certificates: [owner.certificate],
@@ -350,7 +350,7 @@ it.skipIf(!rustyBinary)("Given strict Rusty and mixed-case certified device IDs,
       signAuthorization: signOwner,
       journal,
     })
-    await enrollment.enroll({ minimumWriterVersion: 2, allowLegacyUnmanagedScope: true })
+    await enrollment.enroll({ allowLegacyUnmanagedScope: true })
 
     const scopeAuthority = {
       genesis: await signEnvelope(profile.privateKeys.devicePrivateKey, {

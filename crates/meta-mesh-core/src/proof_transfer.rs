@@ -3,7 +3,7 @@
 use crate::identity::canonicalize_json;
 use automerge::{AutoCommit, ChangeHash};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -199,7 +199,10 @@ fn stored_records(bundle: &Value) -> Result<Vec<Value>, String> {
 fn grant_variant_key(record: &Value) -> Result<String, String> {
     let grant = record.get("grant").cloned().unwrap_or(Value::Null);
     let key = format!("{}:{}", signature(record)?, digest(&grant)?);
-    match record.get("automationOperation").filter(|value| !value.is_null()) {
+    match record
+        .get("automationOperation")
+        .filter(|value| !value.is_null())
+    {
         Some(operation) => Ok(format!("{key}:{}", digest(operation)?)),
         None => Ok(key),
     }
@@ -799,7 +802,7 @@ impl AuthorizationPageReceiver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use automerge::{transaction::Transactable, ROOT};
+    use automerge::{ROOT, transaction::Transactable};
 
     fn signed_sidecar_fixture() -> (
         Vec<u8>,
@@ -809,8 +812,8 @@ mod tests {
         Vec<crate::ChangeAdmissionChange>,
     ) {
         use crate::{
+            DEFAULT_SIGNATURE_DOMAIN, DeviceCertificatePayload, WorkspaceAuthority,
             public_key_from_seed, public_key_id, sign_device_certificate, sign_json_envelope,
-            DeviceCertificatePayload, WorkspaceAuthority, DEFAULT_SIGNATURE_DOMAIN,
         };
 
         let root_seed = [51u8; 32];
@@ -921,10 +924,12 @@ mod tests {
         let manifest: AuthorizationManifest = serde_json::from_value(exported.clone()).unwrap();
         assert_eq!(manifest.record_identity_mode, None);
         assert_eq!(serde_json::to_value(&manifest).unwrap(), exported);
-        assert!(serde_json::to_value(&manifest)
-            .unwrap()
-            .get("recordIdentityMode")
-            .is_none());
+        assert!(
+            serde_json::to_value(&manifest)
+                .unwrap()
+                .get("recordIdentityMode")
+                .is_none()
+        );
         assert_eq!(
             manifest.transfer_id,
             digest(&json!({
@@ -940,10 +945,12 @@ mod tests {
         let mut receiver = AuthorizationPageReceiver::new(manifest, &document, &empty).unwrap();
         while let Some(request) = receiver.request().unwrap() {
             assert_eq!(request.record_identity_mode, None);
-            assert!(serde_json::to_value(&request)
-                .unwrap()
-                .get("recordIdentityMode")
-                .is_none());
+            assert!(
+                serde_json::to_value(&request)
+                    .unwrap()
+                    .get("recordIdentityMode")
+                    .is_none()
+            );
             let page = source.page(request).unwrap();
             assert_eq!(page.record_identity_mode, None);
             let old_wire_page = serde_json::to_value(&page).unwrap();
@@ -985,23 +992,29 @@ mod tests {
         let mut conflicting_signed = proof.clone();
         conflicting_signed["records"][1]["signed"]["payload"]["workspaceId"] =
             json!("another-board");
-        assert!(authorization_export(&document, &conflicting_signed)
-            .unwrap_err()
-            .contains("Conflicting stored authorization identity"));
+        assert!(
+            authorization_export(&document, &conflicting_signed)
+                .unwrap_err()
+                .contains("Conflicting stored authorization identity")
+        );
 
         let mut conflicting_owner = proof.clone();
         conflicting_owner["records"][0]["ownerPublicKey"] = json!("first-owner");
         conflicting_owner["records"][1]["ownerPublicKey"] = json!("different-owner");
-        assert!(authorization_export(&document, &conflicting_owner)
-            .unwrap_err()
-            .contains("Conflicting stored authorization identity"));
+        assert!(
+            authorization_export(&document, &conflicting_owner)
+                .unwrap_err()
+                .contains("Conflicting stored authorization identity")
+        );
 
         let mut conflicting_certificate = proof.clone();
         conflicting_certificate["records"][1]["certificates"][1]["payload"]["deviceId"] =
             json!("different-device");
-        assert!(authorization_export(&document, &conflicting_certificate)
-            .unwrap_err()
-            .contains("Conflicting stored authorization certificate identity"));
+        assert!(
+            authorization_export(&document, &conflicting_certificate)
+                .unwrap_err()
+                .contains("Conflicting stored authorization certificate identity")
+        );
 
         let mut malformed_singleton = proof;
         malformed_singleton["records"]
@@ -1012,9 +1025,11 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("signature");
-        assert!(authorization_export(&document, &malformed_singleton)
-            .unwrap_err()
-            .contains("Invalid stored authorization certificate identity"));
+        assert!(
+            authorization_export(&document, &malformed_singleton)
+                .unwrap_err()
+                .contains("Invalid stored authorization certificate identity")
+        );
     }
 
     #[test]
@@ -1062,7 +1077,10 @@ mod tests {
         proof["records"] = json!([unattested, attested.clone()]);
         let manifest: AuthorizationManifest =
             serde_json::from_value(authorization_export(&document, &proof).unwrap()).unwrap();
-        assert_eq!(manifest.record_identity_mode, Some(GRANT_VARIANT_IDENTITY_MODE));
+        assert_eq!(
+            manifest.record_identity_mode,
+            Some(GRANT_VARIANT_IDENTITY_MODE)
+        );
         let source = PreparedAuthorizationSource::new(&document, &proof, &manifest).unwrap();
         let mut receiver = AuthorizationPageReceiver::new(manifest, &document, &empty).unwrap();
         while let Some(request) = receiver.request().unwrap() {
@@ -1077,7 +1095,7 @@ mod tests {
     #[test]
     fn grant_provenance_variants_survive_bounded_proof_roundtrip_and_admission() {
         use crate::{
-            sign_json_envelope, WorkspaceGrantPayload, WorkspaceRole, DEFAULT_SIGNATURE_DOMAIN,
+            DEFAULT_SIGNATURE_DOMAIN, WorkspaceGrantPayload, WorkspaceRole, sign_json_envelope,
         };
 
         let (document, empty, proof, snapshot, changes) = signed_sidecar_fixture();
@@ -1183,10 +1201,12 @@ mod tests {
             );
             let mut legacy_request = request.clone();
             legacy_request.record_identity_mode = None;
-            assert!(source
-                .page(legacy_request)
-                .unwrap_err()
-                .contains("must upgrade"));
+            assert!(
+                source
+                    .page(legacy_request)
+                    .unwrap_err()
+                    .contains("must upgrade")
+            );
 
             let page = source.page(request).unwrap();
             assert_eq!(page.record_identity_mode, Some(GRANT_VARIANT_IDENTITY_MODE));
@@ -1195,10 +1215,12 @@ mod tests {
                 .as_object_mut()
                 .unwrap()
                 .remove("recordIdentityMode");
-            assert!(receiver
-                .accept(serde_json::from_value(old_wire_page).unwrap())
-                .unwrap_err()
-                .contains("does not match pending request"));
+            assert!(
+                receiver
+                    .accept(serde_json::from_value(old_wire_page).unwrap())
+                    .unwrap_err()
+                    .contains("does not match pending request")
+            );
             receiver.accept(page).unwrap();
         }
 
@@ -1252,19 +1274,25 @@ mod tests {
         let mut conflicting_signed = aggregate.clone();
         conflicting_signed["records"][1]["signed"]["payload"]["workspaceId"] =
             json!("another-board");
-        assert!(authorization_export(&document, &conflicting_signed)
-            .unwrap_err()
-            .contains("Conflicting stored authorization identity"));
+        assert!(
+            authorization_export(&document, &conflicting_signed)
+                .unwrap_err()
+                .contains("Conflicting stored authorization identity")
+        );
         let mut conflicting_key = aggregate.clone();
         conflicting_key["records"][1]["publicKey"] = json!("different-signer-key");
-        assert!(authorization_export(&document, &conflicting_key)
-            .unwrap_err()
-            .contains("Conflicting stored authorization identity"));
+        assert!(
+            authorization_export(&document, &conflicting_key)
+                .unwrap_err()
+                .contains("Conflicting stored authorization identity")
+        );
         let mut conflicting_owner_key = aggregate;
         conflicting_owner_key["records"][1]["ownerPublicKey"] = json!("different-owner-key");
-        assert!(authorization_export(&document, &conflicting_owner_key)
-            .unwrap_err()
-            .contains("Conflicting stored authorization identity"));
+        assert!(
+            authorization_export(&document, &conflicting_owner_key)
+                .unwrap_err()
+                .contains("Conflicting stored authorization identity")
+        );
     }
 
     /// Deterministic full signed-history regression and separate source/crypto timings.
@@ -1273,10 +1301,10 @@ mod tests {
     #[ignore = "large deterministic signed-history benchmark"]
     fn signed_initial_and_incremental_history_benchmark() {
         use crate::{
+            ChangeAdmissionChange, ChangeAdmissionFlowInput, DEFAULT_SIGNATURE_DOMAIN,
+            DeviceCertificatePayload, WorkspaceAuthority, WorkspaceWriteAuthorizationSnapshot,
             plan_change_admission_flow, public_key_from_seed, public_key_id,
-            sign_device_certificate, sign_json_envelope, ChangeAdmissionChange,
-            ChangeAdmissionFlowInput, DeviceCertificatePayload, WorkspaceAuthority,
-            WorkspaceWriteAuthorizationSnapshot, DEFAULT_SIGNATURE_DOMAIN,
+            sign_device_certificate, sign_json_envelope,
         };
         use std::time::Instant;
         let root_seed = [41u8; 32];
@@ -1436,17 +1464,19 @@ mod tests {
             assert!(missing.unsigned_error.is_some());
             let mut forged = record;
             forged["signed"]["signature"] = json!("forged");
-            assert!(plan_change_admission_flow(
-                ChangeAdmissionFlowInput {
-                    records: vec![],
-                    record_pages: Some(vec![vec![forged]]),
-                    known_hashes: vec![],
-                    changes: delta.incoming_changes,
-                    snapshot: delta_snapshot
-                },
-                0
-            )
-            .is_err());
+            assert!(
+                plan_change_admission_flow(
+                    ChangeAdmissionFlowInput {
+                        records: vec![],
+                        record_pages: Some(vec![vec![forged]]),
+                        known_hashes: vec![],
+                        changes: delta.incoming_changes,
+                        snapshot: delta_snapshot
+                    },
+                    0
+                )
+                .is_err()
+            );
             eprintln!(
                 "proof_benchmark history={count} proofs={count} aggregate_bytes={wire_bytes} pages={page_count} source_prepare_ms={source_ms} source_pages_ms={pages_ms} full_admission_ms={admission_ms} delta_history={} delta_proofs=1 delta_admission_ms={delta_ms}",
                 count + 1
@@ -1471,9 +1501,11 @@ mod tests {
     #[test]
     fn initial_history_exceeds_legacy_record_limit_but_every_record_travels_in_bounded_pages() {
         let (bytes, empty, proof) = fixture(20_001, 0);
-        assert!(authorization_record_pages(&proof)
-            .unwrap_err()
-            .contains("size limit"));
+        assert!(
+            authorization_record_pages(&proof)
+                .unwrap_err()
+                .contains("size limit")
+        );
         let mut receiver =
             AuthorizationPageReceiver::new(manifest(&bytes, &proof), &bytes, &empty).unwrap();
         let mut pages = 0;
@@ -1507,9 +1539,11 @@ mod tests {
         );
         let (_, _, mut proof) = fixture(1, 70_000);
         proof["authority"]["overflow"] = json!("x".repeat(MAX_PROOF_PAGE_BYTES));
-        assert!(authorization_export(&bytes, &proof)
-            .unwrap_err()
-            .contains("oversized"));
+        assert!(
+            authorization_export(&bytes, &proof)
+                .unwrap_err()
+                .contains("oversized")
+        );
     }
     #[test]
     fn request_is_derived_from_actual_candidate_and_source_rejects_claimed_unknown_hash() {
@@ -1519,9 +1553,11 @@ mod tests {
         let mut request = receiver.request().unwrap().unwrap();
         request.hashes = vec!["0".repeat(64)];
         request.request_id = request_id(&request.manifest, &request.hashes).unwrap();
-        assert!(authorization_page(&bytes, &proof, request)
-            .unwrap_err()
-            .contains("actual source history"));
+        assert!(
+            authorization_page(&bytes, &proof, request)
+                .unwrap_err()
+                .contains("actual source history")
+        );
     }
     #[test]
     fn restart_reuses_stable_request_and_revalidates_saved_page_before_continuing() {
@@ -1571,9 +1607,11 @@ mod tests {
         assert!(receiver.accept(page).is_err());
         assert_eq!(receiver.request().unwrap().unwrap().after, "");
         proof["authority"]["currentEpoch"] = json!(2);
-        assert!(authorization_page(&bytes, &proof, request)
-            .unwrap_err()
-            .contains("authority changed"));
+        assert!(
+            authorization_page(&bytes, &proof, request)
+                .unwrap_err()
+                .contains("authority changed")
+        );
     }
     #[test]
     fn frozen_source_avoids_reloading_and_proof_only_additions_change_identity() {
@@ -1582,10 +1620,12 @@ mod tests {
         let receiver = AuthorizationPageReceiver::new(initial.clone(), &document, &empty).unwrap();
         let request = serde_json::to_vec(&receiver.request().unwrap().unwrap()).unwrap();
         let mut runtime = crate::MeshScopeRuntime::new("board", "secret").unwrap();
-        assert!(runtime
-            .provide_cached_proof_page(&request)
-            .unwrap()
-            .is_none());
+        assert!(
+            runtime
+                .provide_cached_proof_page(&request)
+                .unwrap()
+                .is_none()
+        );
         let frame = runtime
             .provide_proof_page(&request, &document, proof.clone())
             .unwrap();
@@ -1600,13 +1640,17 @@ mod tests {
         assert_ne!(initial.transfer_id, changed.transfer_id);
         let receiver = AuthorizationPageReceiver::new(changed, &document, &empty).unwrap();
         let request = serde_json::to_vec(&receiver.request().unwrap().unwrap()).unwrap();
-        assert!(runtime
-            .provide_cached_proof_page(&request)
-            .unwrap()
-            .is_none());
-        assert!(runtime
-            .provide_proof_page(&request, &document, proof)
-            .is_ok());
+        assert!(
+            runtime
+                .provide_cached_proof_page(&request)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            runtime
+                .provide_proof_page(&request, &document, proof)
+                .is_ok()
+        );
     }
     #[test]
     fn standalone_transfer_cannot_complete_or_publish_before_last_page() {
@@ -1623,18 +1667,22 @@ mod tests {
             effect,
             crate::MeshScopeFrameEffect::ProofRequest { .. }
         ));
-        assert!(runtime
-            .complete_document_receive(true)
-            .unwrap_err()
-            .contains("incomplete"));
+        assert!(
+            runtime
+                .complete_document_receive(true)
+                .unwrap_err()
+                .contains("incomplete")
+        );
         runtime.reject_document_receive().unwrap();
-        assert!(runtime
-            .begin_authorization_transfer(
-                &document,
-                &empty,
-                serde_json::to_value(manifest(&document, &proof)).unwrap()
-            )
-            .is_ok());
+        assert!(
+            runtime
+                .begin_authorization_transfer(
+                    &document,
+                    &empty,
+                    serde_json::to_value(manifest(&document, &proof)).unwrap()
+                )
+                .is_ok()
+        );
     }
     #[test]
     fn request_hash_batch_shrinks_to_include_large_authority_evidence() {

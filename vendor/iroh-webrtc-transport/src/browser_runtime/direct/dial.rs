@@ -84,22 +84,25 @@ pub(super) async fn dial_application_connection(
     let session_key = BrowserSessionKey::new(start.session_key.clone())?;
     let session_key_string = session_key.as_str().to_owned();
     let endpoint = node.relay_endpoint()?;
-    let bootstrap_stream =
-        BootstrapStream::connect(&endpoint, node.relay_target(remote_addr.clone()), BootstrapConfig::default())
-            .await
-            .map_err(|err| {
-                tracing::debug!(
-                    target: "iroh_webrtc_transport::browser_runtime::dial",
-                    session_key = %session_key.as_str(),
-                    remote = %remote,
-                    %err,
-                    "failed to open WebRTC bootstrap path"
-                );
-                BrowserRuntimeError::new(
-                    BrowserRuntimeErrorCode::BootstrapFailed,
-                    format!("failed to open WebRTC bootstrap path: {err}"),
-                )
-            })?;
+    let bootstrap_stream = BootstrapStream::connect(
+        &endpoint,
+        node.relay_target(remote_addr.clone()),
+        BootstrapConfig::default(),
+    )
+    .await
+    .map_err(|err| {
+        tracing::debug!(
+            target: "iroh_webrtc_transport::browser_runtime::dial",
+            session_key = %session_key.as_str(),
+            remote = %remote,
+            %err,
+            "failed to open WebRTC bootstrap path"
+        );
+        BrowserRuntimeError::new(
+            BrowserRuntimeErrorCode::BootstrapFailed,
+            format!("failed to open WebRTC bootstrap path: {err}"),
+        )
+    })?;
     tracing::trace!(
         target: "iroh_webrtc_transport::browser_runtime::dial",
         session_key = %session_key.as_str(),

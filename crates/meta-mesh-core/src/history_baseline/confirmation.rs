@@ -18,7 +18,10 @@ pub(super) fn confirm(
     if signed_json.len() > maximum {
         return Err("History baseline envelope exceeds size limit".into());
     }
-    proposal.capture.preparation().assert_source_current(current)?;
+    proposal
+        .capture
+        .preparation()
+        .assert_source_current(current)?;
     let envelope: HistoryBaselineEnvelope = serde_json::from_slice(signed_json)
         .map_err(|_| "Invalid history baseline envelope schema")?;
     verify_exact_history_json(

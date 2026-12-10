@@ -32,7 +32,7 @@ use meta_mesh_core::{
 use tokio::sync::Barrier;
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
-type BoxError = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 pub const RPC_ALPN: &[u8] = b"meta-mesh/rpc/1";
 const BROWSER_RPC_ALPN: &[u8] = b"match/sync/0";
@@ -165,6 +165,7 @@ pub struct NativeNode {
     peer_budgets: Arc<PeerStreamBudgetRegistry>,
     #[cfg(test)]
     access_decisions: Arc<Mutex<Option<mpsc::UnboundedSender<AccessDecision>>>>,
+    pub(crate) raw_blobs: bool,
 }
 
 /// One browser-compatible Iroh connection for multi-stream protocols such as
@@ -662,6 +663,19 @@ impl NativeNode {
     }
 
     pub async fn start_with_options(options: NativeNodeOptions) -> Result<Self, BoxError> {
+        Self::start_protocols(options, true).await
+    }
+
+    /// Starts a workspace node whose blobs are served through authorized
+    /// workspace RPC. The generic Iroh blob ALPN would bypass that boundary.
+    pub async fn start_workspace(options: NativeNodeOptions) -> Result<Self, BoxError> {
+        Self::start_protocols(options, false).await
+    }
+
+    async fn start_protocols(
+        options: NativeNodeOptions,
+        raw_blobs: bool,
+    ) -> Result<Self, BoxError> {
         let secret_key = options
             .secret
             .map(|bytes| SecretKey::from_bytes(&bytes))
@@ -695,7 +709,6 @@ impl NativeNode {
             Some(path) => FsStore::load(path).await?.into(),
             None => MemStore::new().into(),
         };
-        let blobs = BlobsProtocol::new(&store, None);
         let (rpc_sender, rpc_receiver) = mpsc::channel(RPC_QUEUE_CAPACITY);
         let rpc_inbox = Arc::new(NativeRpcInbox {
             receiver: Mutex::new(rpc_receiver),
@@ -707,10 +720,14 @@ impl NativeNode {
         };
         let router = iroh::protocol::Router::builder(endpoint.clone())
             .accept(GOSSIP_ALPN, gossip.clone())
-            .accept(BLOBS_ALPN, blobs)
             .accept(RPC_ALPN, rpc.clone())
-            .accept(BROWSER_RPC_ALPN, rpc)
-            .spawn();
+            .accept(BROWSER_RPC_ALPN, rpc);
+        let router = if raw_blobs {
+            router.accept(BLOBS_ALPN, BlobsProtocol::new(&store, None))
+        } else {
+            router
+        }
+        .spawn();
 
         Ok(Self {
             endpoint,
@@ -721,6 +738,7 @@ impl NativeNode {
             allow_any: options.allow_any,
             rpc_inbox,
             peer_budgets,
+            raw_blobs,
             #[cfg(test)]
             access_decisions,
         })
@@ -847,6 +865,11 @@ impl NativeNode {
         ))
     }
 
+    /// Adapt the same store used by the node's iroh-blobs protocol.
+    pub fn blob_store(&self) -> crate::DiskBlobStore {
+        crate::DiskBlobStore::from_store(self.store.clone())
+    }
+
     pub async fn add_blob(&self, data: &[u8]) -> Result<BlobTicket, BoxError> {
         let tag = self.store.add_bytes(data.to_vec()).await?;
         Ok(BlobTicket::new(self.addr(), tag.hash, tag.format))
@@ -881,6 +904,9 @@ impl NativeNode {
 
     pub async fn close(self) -> Result<(), BoxError> {
         self.router.shutdown().await?;
+        if !self.raw_blobs {
+            self.store.shutdown().await?;
+        }
         Ok(())
     }
 }

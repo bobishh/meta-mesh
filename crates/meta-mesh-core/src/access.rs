@@ -196,9 +196,11 @@ fn resolve_access(
                 WorkspaceRole::Automation
                     if grant
                         .and_then(|grant| grant.payload.automation.as_ref())
-                        .is_none_or(|scope| scope.is_expired_at(now_ms)
-                            || scope.membership.is_some()
-                                && authority.person_id != context.current_owner.person_id) =>
+                        .is_none_or(|scope| {
+                            scope.is_expired_at(now_ms)
+                                || scope.membership.is_some()
+                                    && authority.person_id != context.current_owner.person_id
+                        }) =>
                 {
                     WorkspaceRole::Visitor
                 }
@@ -213,8 +215,8 @@ fn resolve_access(
 mod tests {
     use super::*;
     use crate::{
-        AutomationGrantScope, DeviceCertificatePayload,
-        WorkspaceGrantPayload, public_key_from_seed, sign_device_certificate, sign_json_envelope,
+        AutomationGrantScope, DeviceCertificatePayload, WorkspaceGrantPayload,
+        public_key_from_seed, sign_device_certificate, sign_json_envelope,
     };
 
     #[test]
@@ -247,7 +249,8 @@ mod tests {
         };
         let scope: AutomationGrantScope = serde_json::from_value(serde_json::json!({
             "expiresAt": 101,
-        })).unwrap();
+        }))
+        .unwrap();
         let payload = WorkspaceGrantPayload {
             kind: "workspace-grant".into(),
             version: 1,
@@ -304,10 +307,7 @@ mod tests {
 
     #[test]
     fn standing_automation_signed_access_expires_and_is_scope_bound() {
-        use crate::{
-            AUTOMATION_SERVICE_CREDENTIAL_DOMAIN,
-            AutomationServiceCredentialPayload,
-        };
+        use crate::{AUTOMATION_SERVICE_CREDENTIAL_DOMAIN, AutomationServiceCredentialPayload};
 
         let owner_seed = [114; 32];
         let actor_seed = [115; 32];

@@ -51,7 +51,33 @@ if [ -z "$clang_bin" ] || [ -z "$ar_bin" ] || [ -z "$lld_bin" ]; then
   exit 1
 fi
 
-mkdir -p "$out_dir"
+if [ "${1:-}" = "--workspace-parity" ]; then
+  policy_out_dir="$root_dir/dist/workspace-parity-wasm"
+  set -- --features workspace-parity
+else
+  set --
+  mkdir -p "$out_dir"
+  PATH="$rust_bin:$(dirname "$clang_bin"):$(dirname "$lld_bin"):$PATH" \
+  CC="$clang_bin" \
+  AR="$ar_bin" \
+  CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER="$lld_bin" \
+  CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
+  CARGO_PROFILE_RELEASE_LTO=thin \
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+  cargo build --manifest-path "$crate_dir/Cargo.toml" --release --target wasm32-unknown-unknown
+
+  wasm-bindgen \
+    "$target_dir/wasm32-unknown-unknown/release/meta_mesh.wasm" \
+    --out-dir "$out_dir" \
+    --target web \
+    --remove-name-section
+
+  mkdir -p "$root_dir/packages/mesh-transport/wasm"
+  mkdir -p "$root_dir/packages/mesh-transport/transport-wasm"
+  cp "$out_dir"/meta_mesh* "$root_dir/packages/mesh-transport/transport-wasm/"
+
+fi
+
 PATH="$rust_bin:$(dirname "$clang_bin"):$(dirname "$lld_bin"):$PATH" \
 CC="$clang_bin" \
 AR="$ar_bin" \
@@ -59,26 +85,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER="$lld_bin" \
 CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
 CARGO_PROFILE_RELEASE_LTO=thin \
 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-cargo build --manifest-path "$crate_dir/Cargo.toml" --release --target wasm32-unknown-unknown
-
-wasm-bindgen \
-  "$target_dir/wasm32-unknown-unknown/release/meta_mesh.wasm" \
-  --out-dir "$out_dir" \
-  --target web \
-  --remove-name-section
-
-mkdir -p "$root_dir/packages/mesh-transport/wasm"
-mkdir -p "$root_dir/packages/mesh-transport/transport-wasm"
-cp "$out_dir"/meta_mesh* "$root_dir/packages/mesh-transport/transport-wasm/"
-
-PATH="$rust_bin:$(dirname "$clang_bin"):$(dirname "$lld_bin"):$PATH" \
-CC="$clang_bin" \
-AR="$ar_bin" \
-CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER="$lld_bin" \
-CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
-CARGO_PROFILE_RELEASE_LTO=thin \
-CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
-cargo build --manifest-path "$root_dir/Cargo.toml" -p meta-mesh-policy --release --target wasm32-unknown-unknown
+cargo build --manifest-path "$root_dir/Cargo.toml" -p meta-mesh-policy --release --target wasm32-unknown-unknown "$@"
 
 mkdir -p "$policy_out_dir"
 wasm-bindgen \
@@ -88,7 +95,9 @@ wasm-bindgen \
   --target web \
   --remove-name-section
 
-mkdir -p "$root_dir/packages/mesh-transport/wasm/policy"
-cp "$policy_out_dir"/meta_mesh_policy* "$root_dir/packages/mesh-transport/wasm/policy/"
+if [ "$#" -eq 0 ]; then
+  mkdir -p "$root_dir/packages/mesh-transport/wasm/policy"
+  cp "$policy_out_dir"/meta_mesh_policy* "$root_dir/packages/mesh-transport/wasm/policy/"
+fi
 
 echo "WASM build complete!"

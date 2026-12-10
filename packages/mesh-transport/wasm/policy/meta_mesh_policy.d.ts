@@ -537,7 +537,17 @@ export class WasmWorkspaceJoinHandshake {
     sendRequest(payload: Uint8Array): Uint8Array;
 }
 
+/**
+ * Check a Bao response against a blob's descriptor and return verified bytes.
+ */
+export function decodeBlobChunkProof(descriptor: any, index: bigint, proof: Uint8Array): Uint8Array;
+
 export function mesh_version(): string;
+
+/**
+ * Check a decrypted Rusty chunk against the descriptor and Bao outboard.
+ */
+export function verifyBlobOutboardChunk(descriptor: any, index: bigint, plaintext: Uint8Array, outboard: Uint8Array): void;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -565,7 +575,9 @@ export interface InitOutput {
     readonly __wbg_wasmverifiedreceivedhistorybaseline_free: (a: number, b: number) => void;
     readonly __wbg_wasmworkspacejoinhandoff_free: (a: number, b: number) => void;
     readonly __wbg_wasmworkspacejoinhandshake_free: (a: number, b: number) => void;
+    readonly decodeBlobChunkProof: (a: any, b: bigint, c: number, d: number) => [number, number, number, number];
     readonly mesh_version: () => [number, number];
+    readonly verifyBlobOutboardChunk: (a: any, b: bigint, c: number, d: number, e: number, f: number) => [number, number];
     readonly wasmautomergedevicesyncflow_completeRound: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly wasmautomergedevicesyncflow_decodeIncomingRequest: (a: any, b: number, c: number) => [number, number, number];
     readonly wasmautomergedevicesyncflow_encodeResponse: (a: number, b: number, c: any, d: any) => [number, number, number];
@@ -907,8 +919,8 @@ export interface InitOutput {
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
-    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
     readonly __externref_table_dealloc: (a: number) => void;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
     readonly __externref_drop_slice: (a: number, b: number) => void;
     readonly __wbindgen_start: () => void;
 }

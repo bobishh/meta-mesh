@@ -1,3 +1,6 @@
+pub mod app_authority;
+pub mod blob;
+pub use app_authority::AppAuthority;
 pub mod access;
 pub mod authority;
 pub mod authority_command;
@@ -44,9 +47,9 @@ pub mod resource_access;
 pub mod runtime;
 pub mod scope_authority;
 pub mod scope_runtime;
+pub mod service_login;
 pub mod session_admission;
 pub mod session_lifecycle;
-pub mod service_login;
 pub mod state;
 pub mod succession_merge;
 pub mod transfer_selection;
@@ -79,14 +82,15 @@ pub use authority_flow::{
 };
 pub use authorization::{
     AUTOMATION_SERVICE_CREDENTIAL_DOMAIN, AuthorizedWorkspaceChange, AutomationCredentialBinding,
-    AutomationGrantScope, AutomationMembershipBinding, AutomationOperationBinding, AutomationOperationEvidence, AutomationOperationKind,
-    AutomationServiceBinding, AutomationServiceCredential,
-    AutomationServiceCredentialPayload, IncomingWorkspaceChangeAuthorization, ScopedWorkspaceGrantPayload,
+    AutomationGrantScope, AutomationMembershipBinding, AutomationOperationBinding,
+    AutomationOperationEvidence, AutomationOperationKind, AutomationServiceBinding,
+    AutomationServiceCredential, AutomationServiceCredentialPayload,
+    IncomingWorkspaceChangeAuthorization, ScopedWorkspaceGrantPayload,
     WorkspaceChangeAuthorization, WorkspaceChangeAuthorizationPayload,
     WorkspaceDeviceRevocationEvidence, WorkspaceGrant, WorkspaceGrantPayload, WorkspaceRole,
     WorkspaceWriteAuthorizationSnapshot, admit_workspace_change_authorization,
-    admit_workspace_change_authorizations, verify_automation_service_approval,
-    verify_automation_operation_evidence, verify_automation_service_credential,
+    admit_workspace_change_authorizations, verify_automation_operation_evidence,
+    verify_automation_service_approval, verify_automation_service_credential,
     verify_device_signed_envelope, verify_scoped_workspace_grant, verify_workspace_grant,
 };
 pub use automerge::{
@@ -203,15 +207,15 @@ pub use runtime::{
 };
 pub use runtime::{MeshHandshakeFeatures, mesh_handshake_features};
 pub use scope_authority::{
-    WorkspaceAuthorityRecoveryInput, plan_workspace_authority_recovery,
     ScopeAuthority, ScopeAuthoritySnapshot, ScopeCapability, ScopeCapabilityGrant,
     ScopeCapabilityGrantPayload, ScopeCapabilityRevocation, ScopeCapabilityRevocationPayload,
     ScopeControlTransfer, ScopeControlTransferPayload, ScopeControlTransferPayloadInput,
     ScopeGenesis, ScopeGenesisInput, ScopeGenesisPayload, ScopeGenesisPayloadInput,
     ScopeGenesisPlanInput, ScopeGrantIssuerEvidence, ScopeSuccessionTransfer, SignedScopeGenesis,
-    ValidatedScopeAuthority, create_scope_control_transfer_payload,
-    create_scope_control_transfer_payload_at, create_scope_genesis, create_scope_genesis_payload,
-    merge_scope_authority_snapshots, merge_scope_authority_snapshots_at, plan_scope_genesis,
+    ValidatedScopeAuthority, WorkspaceAuthorityRecoveryInput,
+    create_scope_control_transfer_payload, create_scope_control_transfer_payload_at,
+    create_scope_genesis, create_scope_genesis_payload, merge_scope_authority_snapshots,
+    merge_scope_authority_snapshots_at, plan_scope_genesis, plan_workspace_authority_recovery,
     sign_scope_record, validate_scope_authority, validate_scope_authority_at,
     verify_scope_capability_grant, verify_scope_capability_revocation,
     verify_scope_control_transfer, verify_scope_genesis,
@@ -225,8 +229,8 @@ pub use session_lifecycle::{
 };
 pub use state::{
     GossipBounds, GossipCandidate, PeerTransportInstance, ReplicaRecord, ReplicaSet,
-    ReplicaTombstone, WorkspacePeerRecord, merge_peer_records, recovery_peer_advertisements, reconcile_replica_sets,
-    select_scoped_neighbors, validate_peer_record,
+    ReplicaTombstone, WorkspacePeerRecord, merge_peer_records, reconcile_replica_sets,
+    recovery_peer_advertisements, select_scoped_neighbors, validate_peer_record,
 };
 pub use succession_merge::{
     SuccessionCatalogInput, SuccessionCatalogPlan, SuccessionMergeInput, SuccessionMergePlan,

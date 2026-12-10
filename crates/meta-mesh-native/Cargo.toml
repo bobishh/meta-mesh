@@ -6,23 +6,32 @@ publish = false
 
 [dependencies]
 meta-mesh-core = { path = "../meta-mesh-core", default-features = false }
+meta-mesh-workspace = { path = "../meta-mesh-workspace" }
+aes-gcm = "0.10"
+automerge = "0.12"
+base64 = "0.22"
 bytes = "1.12"
+rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 blake3 = "1.8"
+bao-tree = "0.16"
+tempfile = "3"
 futures-lite = "2"
 iroh = "1.2.0"
 iroh-gossip = { version = "0.101.0", features = ["net"] }
 iroh-blobs = "0.103.0"
 tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
 serde_json = "1"
 
 [dev-dependencies]
-automerge = "0.12"
 hex = "0.4"
 n0-future = "0.3"
 postcard = "1"
-rand = "0.10"
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 time = "0.3"
 
 [workspace]
+members = ["../mesh-keeper"]

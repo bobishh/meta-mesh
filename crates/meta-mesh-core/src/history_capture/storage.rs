@@ -1,6 +1,6 @@
 use super::{
-    HistoryArchiveCatalogue, HistoryArchiveObjectBinding, HistoryArchiveWriter,
-    VerifiedHistoryArchiveCapture, HistoryArchiveBytesReference,
+    HistoryArchiveBytesReference, HistoryArchiveCatalogue, HistoryArchiveObjectBinding,
+    HistoryArchiveWriter, VerifiedHistoryArchiveCapture,
 };
 use crate::{
     history_archive::{
@@ -12,8 +12,7 @@ use crate::{
         HistoryArchiveEncryptionScope, open_history_archive_object,
     },
     history_locator::{
-        HistoryArchiveLocatorPage, HistoryArchiveLocatorRoot,
-        open_history_locator_page,
+        HistoryArchiveLocatorPage, HistoryArchiveLocatorRoot, open_history_locator_page,
     },
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -70,7 +69,11 @@ fn read_history_archive_source_bytes(
 ) -> Result<Vec<u8>, String> {
     let (entry_key, bytes_index_id, max_bytes) = match field {
         "control" => ("control", "source-control", MAX_HISTORY_CONTROL_BYTES),
-        "document" => ("document", "source-document", MAX_HISTORY_SOURCE_DOCUMENT_BYTES),
+        "document" => (
+            "document",
+            "source-document",
+            MAX_HISTORY_SOURCE_DOCUMENT_BYTES,
+        ),
         _ => return Err("Unsupported archived source field".into()),
     };
     if catalogue.kind != "workspace-history-catalogue"
@@ -109,7 +112,8 @@ fn read_history_archive_source_bytes(
         history_epoch: catalogue.context.history_epoch,
         index_id: bytes_index_id.into(),
     };
-    let result = read_history_archive_bytes(scope, locator_root, &context, &reference, max_bytes, reader)?;
+    let result =
+        read_history_archive_bytes(scope, locator_root, &context, &reference, max_bytes, reader)?;
     reader.ensure_current()?;
     Ok(result)
 }
@@ -151,12 +155,16 @@ pub(super) fn read_history_archive_bytes(
             part_index: index,
             part_count: reference.part_count,
         };
-        let part = read_history_archive_bound_object(scope, locator_root, &binding, &part_id, reader)?;
+        let part =
+            read_history_archive_bound_object(scope, locator_root, &binding, &part_id, reader)?;
         let is_last = index + 1 == reference.part_count;
         if part.is_empty()
             || part.len() as u64 > HISTORY_ARCHIVE_PART_BYTES
             || !is_last && part.len() as u64 != HISTORY_ARCHIVE_PART_BYTES
-            || bytes.len().checked_add(part.len()).is_none_or(|length| length > max_bytes as usize)
+            || bytes
+                .len()
+                .checked_add(part.len())
+                .is_none_or(|length| length > max_bytes as usize)
         {
             return Err("Archived control part length is invalid".into());
         }
@@ -176,7 +184,14 @@ pub(super) fn read_history_archive_index_record(
     key: &str,
     reader: &mut impl HistoryArchiveEncryptedReader,
 ) -> Result<Vec<u8>, String> {
-    let object_id = read_history_archive_index_object_id(scope, locator_root, context, index_root, key, reader)?;
+    let object_id = read_history_archive_index_object_id(
+        scope,
+        locator_root,
+        context,
+        index_root,
+        key,
+        reader,
+    )?;
     read_history_archive_bound_object(
         scope,
         locator_root,
@@ -227,15 +242,28 @@ fn read_history_archive_index_object_id(
         let page = verify_history_archive_index_page(context, &pointer, &bytes)?;
         match page {
             HistoryArchiveIndexPage::Leaf(leaf) => {
-                return leaf.entries.into_iter().find(|entry| entry.key == key)
+                return leaf
+                    .entries
+                    .into_iter()
+                    .find(|entry| entry.key == key)
                     .map(|entry| entry.object_id)
                     .ok_or_else(|| "Archive index key is missing".into());
             }
             HistoryArchiveIndexPage::Branch(branch) => {
-                pointer = branch.children.into_iter().find(|child| {
-                    child.first.as_deref().is_some_and(|first| archive_key_order(first, key).is_le())
-                        && child.last.as_deref().is_some_and(|last| archive_key_order(key, last).is_le())
-                }).ok_or_else(|| "Archive index key is outside page ranges".to_string())?;
+                pointer = branch
+                    .children
+                    .into_iter()
+                    .find(|child| {
+                        child
+                            .first
+                            .as_deref()
+                            .is_some_and(|first| archive_key_order(first, key).is_le())
+                            && child
+                                .last
+                                .as_deref()
+                                .is_some_and(|last| archive_key_order(key, last).is_le())
+                    })
+                    .ok_or_else(|| "Archive index key is outside page ranges".to_string())?;
             }
         }
     }
@@ -253,7 +281,8 @@ pub(super) fn read_history_archive_bound_object(
     object_id: &str,
     reader: &mut impl HistoryArchiveEncryptedReader,
 ) -> Result<Vec<u8>, String> {
-    let ciphertext_id = locate_history_archive_binding(scope, locator_root, binding, object_id, reader)?;
+    let ciphertext_id =
+        locate_history_archive_binding(scope, locator_root, binding, object_id, reader)?;
     reader.ensure_current()?;
     let encrypted = reader.download(&ciphertext_id)?;
     reader.ensure_current()?;
@@ -307,15 +336,28 @@ fn locate_history_archive_binding(
         reader.ensure_current()?;
         match open_history_locator_page(scope, root, &pointer, &encrypted)? {
             HistoryArchiveLocatorPage::Leaf(leaf) => {
-                return leaf.entries.into_iter().find(|entry| entry.key == key)
+                return leaf
+                    .entries
+                    .into_iter()
+                    .find(|entry| entry.key == key)
                     .map(|entry| entry.ciphertext_id)
                     .ok_or_else(|| "Archive binding is absent from portable directory".into());
             }
             HistoryArchiveLocatorPage::Branch(branch) => {
-                pointer = branch.children.into_iter().find(|child| {
-                    child.first.as_deref().is_some_and(|first| first <= key.as_str())
-                        && child.last.as_deref().is_some_and(|last| key.as_str() <= last)
-                }).ok_or_else(|| "Archive binding is outside locator ranges".to_string())?;
+                pointer = branch
+                    .children
+                    .into_iter()
+                    .find(|child| {
+                        child
+                            .first
+                            .as_deref()
+                            .is_some_and(|first| first <= key.as_str())
+                            && child
+                                .last
+                                .as_deref()
+                                .is_some_and(|last| key.as_str() <= last)
+                    })
+                    .ok_or_else(|| "Archive binding is outside locator ranges".to_string())?;
             }
         }
     }

@@ -583,9 +583,15 @@ impl BrowserRuntimeNode {
         }
     }
 
-    pub(in crate::browser_runtime) fn relay_target(&self, advertised: EndpointAddr) -> EndpointAddr {
+    pub(in crate::browser_runtime) fn relay_target(
+        &self,
+        advertised: EndpointAddr,
+    ) -> EndpointAddr {
         if let Some(urls) = &self.relay_urls {
-            EndpointAddr::from_parts(advertised.id, urls.iter().cloned().map(TransportAddr::Relay))
+            EndpointAddr::from_parts(
+                advertised.id,
+                urls.iter().cloned().map(TransportAddr::Relay),
+            )
         } else {
             advertised
         }

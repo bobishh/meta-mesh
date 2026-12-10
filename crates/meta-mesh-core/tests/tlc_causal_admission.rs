@@ -332,9 +332,16 @@ fn model_input(fixture: &Fixture, state: &Value, replica: &str) -> CausalAdmissi
     let revocation_known = proofs.contains("revocation");
     let mut authority_doc = fixture.root_doc.clone();
     let mut pending_change_bytes = Vec::new();
-    for id in IDS.into_iter().filter(|id| *id != "root" && received.contains(*id)) {
+    for id in IDS
+        .into_iter()
+        .filter(|id| *id != "root" && received.contains(*id))
+    {
         let change = &fixture.changes[id];
-        if change.deps().iter().all(|hash| authority_doc.get_change_meta_by_hash(hash).is_some()) {
+        if change
+            .deps()
+            .iter()
+            .all(|hash| authority_doc.get_change_meta_by_hash(hash).is_some())
+        {
             authority_doc.apply_changes([change.clone()]).unwrap();
         } else {
             pending_change_bytes.push(change.raw_bytes().to_vec());
@@ -483,7 +490,9 @@ fn causal_admission_implementation_negative_controls() {
         "proofs": {"R1": ["revocation", "regrant"]},
         "clock": 10_000
     });
-    let plan = evaluate_causal_admission_with_policy(model_input(&fixture, &state, "R1"), |_| Ok(())).unwrap();
+    let plan =
+        evaluate_causal_admission_with_policy(model_input(&fixture, &state, "R1"), |_| Ok(()))
+            .unwrap();
     let status = |id: &str| {
         &plan
             .decisions

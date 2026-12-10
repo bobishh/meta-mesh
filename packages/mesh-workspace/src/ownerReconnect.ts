@@ -41,7 +41,6 @@ export type OwnerReplicaConfig = RustyReplicaAccess & {
   contentKey: string
   historicalContentKeys?: Record<string, string>
   historicalContentKeyVariants?: Record<string, string[]>
-  minimumWriterVersion?: 2
   cursor?: number
   lastUploaded?: string
   preferenceRevision?: string
@@ -1015,7 +1014,7 @@ function validateOwnerWorkspace(workspace: unknown, workspaceId: string, ownerPe
 
 function validateReplicaConfig(config: OwnerReplicaConfig, workspaceId: string, scopeId: string): void {
   const allowed = new Set(["origin", "scopeId", "servicePublicKey", "readToken", "writeToken", "policyRevision", "client", "clientBuild",
-    "purpose", "workspaceId", "keyEpoch", "contentKey", "historicalContentKeys", "historicalContentKeyVariants", "minimumWriterVersion",
+    "purpose", "workspaceId", "keyEpoch", "contentKey", "historicalContentKeys", "historicalContentKeyVariants",
     "cursor", "lastUploaded", "preferenceRevision", "removalPending"])
   if (!config || typeof config !== "object" || Array.isArray(config) || Object.keys(config).some(key => !allowed.has(key)) ||
       Object.hasOwn(config as object, "boardAccess") || (config as Record<string, unknown>).workspaceId !== workspaceId ||

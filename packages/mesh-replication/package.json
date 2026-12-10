@@ -12,7 +12,6 @@
     "./gossip": "./src/gossip.ts",
     "./runtime": "./src/runtime.ts",
     "./rusty-replica": "./src/rustyReplica.ts",
-    "./rusty-blob": "./src/rustyBlob.ts",
     "./rusty-identity-catalog-access": "./src/rustyIdentityCatalogAccessClient.ts",
     "./rusty-management": "./src/rustyManagement.ts",
     "./rusty-management-mutation": "./src/rustyManagementMutation.ts",

@@ -1,6 +1,6 @@
 use std::io::{self, BufRead, Read, Write};
 
-use meta_mesh_core::service_login::{verify_service_login, ServiceLoginEvidence};
+use meta_mesh_core::service_login::{ServiceLoginEvidence, verify_service_login};
 use serde::{Deserialize, Serialize};
 
 const MAX_REQUEST_BYTES: usize = 128 * 1024;

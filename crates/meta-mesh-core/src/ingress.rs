@@ -76,9 +76,11 @@ pub fn pairing_frame_budget(frame_type: &str) -> Option<PairingFrameBudget> {
         | "mesh-owner-reconnect-v1"
         | "mesh-durable-batch"
         | "mesh-durable-ack"
-        | "mesh-blob-request-v1"
-        | "mesh-blob-response-v1"
-        | "mesh-blob-error-v1" => (MAX_RPC_FRAME_BYTES, MAX_RPC_FRAME_BYTES - 1),
+        | "mesh-blob-request-v1" => (MAX_RPC_FRAME_BYTES, MAX_RPC_FRAME_BYTES - 1),
+        #[cfg(feature = "legacy-blob-pairing")]
+        "mesh-blob-response-v1" | "mesh-blob-error-v1" => {
+            (MAX_RPC_FRAME_BYTES, MAX_RPC_FRAME_BYTES - 1)
+        }
         _ => return None,
     };
     Some(PairingFrameBudget {

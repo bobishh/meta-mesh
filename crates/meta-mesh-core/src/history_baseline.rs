@@ -4,21 +4,28 @@ use crate::{
     causal_admission::CausalAdmissionInput,
     history_archive_coverage::{HistoryArchiveAggregateReceipt, HistoryArchiveCoverageAuthority},
     history_basis::VerifiedHistoryBasisArchive,
-    history_capture::{HistoryArchiveCatalogue, HistoryArchiveWriter, VerifiedHistoryArchiveCapture},
-    history_rebase::VerifiedHistoryRebase,
+    history_capture::{
+        HistoryArchiveCatalogue, HistoryArchiveWriter, VerifiedHistoryArchiveCapture,
+    },
     history_locator::HistoryArchiveLocatorRoot,
+    history_rebase::VerifiedHistoryRebase,
 };
 use serde::{Deserialize, Serialize};
 
 mod confirmation;
+mod peer;
 mod proposal;
 mod receive;
-mod peer;
 
-pub use receive::{VerifiedReceivedHistoryBaseline, verify_received_history_baseline,
-    verify_received_owner_attested_history_baseline, verify_received_owner_attested_history_baseline_with_policy};
-pub use peer::{verify_received_owner_attested_peer_history_baseline,
-    verify_received_owner_attested_peer_history_baseline_with_policy};
+pub use peer::{
+    verify_received_owner_attested_peer_history_baseline,
+    verify_received_owner_attested_peer_history_baseline_with_policy,
+};
+pub use receive::{
+    VerifiedReceivedHistoryBaseline, verify_received_history_baseline,
+    verify_received_owner_attested_history_baseline,
+    verify_received_owner_attested_history_baseline_with_policy,
+};
 
 pub const HISTORY_BASELINE_DOMAIN: &str = "MESH-HISTORY/1";
 pub const HISTORY_BASELINE_CAPABILITY: &str = "workspace-history-baseline@2";
@@ -29,7 +36,13 @@ pub const MAX_HISTORY_BASIS_DOCUMENT_BYTES: usize = 256 * 1024 * 1024;
 pub const MAX_ATTESTED_HISTORY_BASELINE_BYTES: usize = 256 * 1024;
 
 pub(crate) fn legacy_admission_policy_supported(policy: &str) -> bool {
-    matches!(policy, "mesh-causal-admission@1" | "mesh-causal-admission@2" | "mesh-causal-admission@3" | "mesh-causal-admission@4")
+    matches!(
+        policy,
+        "mesh-causal-admission@1"
+            | "mesh-causal-admission@2"
+            | "mesh-causal-admission@3"
+            | "mesh-causal-admission@4"
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,8 +99,12 @@ pub struct HistoryBaselinePayload {
 }
 
 impl HistoryBaselinePayload {
-    pub fn storage_binding(&self) -> Result<(&HistoryBaselineStorage, &HistoryArchiveLocatorRoot), String> {
-        self.storage.as_ref().zip(self.locator_root.as_ref())
+    pub fn storage_binding(
+        &self,
+    ) -> Result<(&HistoryBaselineStorage, &HistoryArchiveLocatorRoot), String> {
+        self.storage
+            .as_ref()
+            .zip(self.locator_root.as_ref())
             .ok_or_else(|| "History baseline has no encrypted storage binding".into())
     }
 }

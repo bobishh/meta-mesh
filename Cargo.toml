@@ -1,12 +1,14 @@
 [workspace]
 members = [
   "crates/meta-mesh-core",
+  "crates/meta-mesh-workspace",
   "crates/meta-mesh",
   "crates/meta-mesh-policy",
   "crates/meta-mesh-transport-tests",
 ]
 exclude = [
   "crates/meta-mesh-native",
+  "crates/mesh-keeper",
   "crates/meta-mesh-mobile",
   "tools/uniffi-bindgen",
   "vendor/iroh-webrtc-transport",

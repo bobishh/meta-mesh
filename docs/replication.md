@@ -128,6 +128,18 @@ Hosts own credentials, durable compare-and-swap, lifecycle guards, and product a
 
 Retries use the same signed grant. An accepted controller or policy change requires fresh authoritative state. Controller devices approved after scope genesis can sign using certificates from the current verified Identity authority. The accepted scope history still binds the controller's person and public key. See [replacing a storage principal](identity-and-resource-access.md#replacing-a-registered-storage-principal) for optional revocation and retry.
 
+## Shared workspace Keeper contract (proposed)
+
+A Keeper makes an existing workspace available when its other replicas are offline. The workspace ID is the same ID the application already uses. A board and a household supply their respective workspace IDs to the same interface.
+
+1. The controller approves the Keeper service identity through Keeper pairing. The signed policy can cover selected existing workspaces and include future workspaces owned by that identity in the same application. Selecting all eligible existing workspaces with the future policy enabled covers both. Existing workspaces omitted at approval stay excluded. Inviting a person follows the existing membership flow.
+2. The shared runtime resolves the signed Keeper approval, provisions the required scope credentials, and transfers the workspace through the existing Mesh replication protocol. Any credentials required to participate at the transport layer are provisioned by the runtime. Approval to keep a replica confers no authority to author product changes or manage members.
+3. The Keeper confirms availability only after the changes, their signed evidence, and the required attachments are durable. A retry of the same operation preserves the workspace and Keeper binding. Current revocation blocks further delivery and recovery for the revoked access. Receiving applications still apply their normal admission rules.
+
+MetaMesh owns the pairing interface, provisioning, and replication lifecycle. The runtime offers new eligible workspaces automatically when the controller's client can reach the Keeper. Applications supply their existing workspace and product admission rules through the regular Mesh interface. A deployment may supply the service address for discovery. A browser connecting directly to Rusty must use an origin allowed by `RUSTY_CORS_ORIGINS`. The signed policy authorizes access to workspace data.
+
+Acceptance requires recovering a signed change and its attachment on an authorized device after a Keeper restart while all other replicas holding the data are offline. Run the same scenario for TinCanBan and a second application using their existing workspace IDs. Verify that a new workspace covered by the future policy syncs without another approval, an existing workspace outside the selection stays excluded, and interrupted persistence does not acknowledge the change. Migration must preserve existing workspaces and encrypted Rusty recovery permissions.
+
 ## Blob streaming
 
 `@meta-uber/mesh-blob` exposes `MeshBlobStore.putStream(descriptor, source)` and `getStream(descriptor)`. Both load storage lazily. The `@meta-uber/mesh-blob/stream` entry exports incremental hashing, source helpers, and `preloadBlobStreamStorage()` for warming the implementation before going offline.

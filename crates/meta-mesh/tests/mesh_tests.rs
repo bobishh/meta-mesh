@@ -250,19 +250,17 @@ fn test_blob_engine_storage_and_verification() {
     let engine = BlobEngine::new();
     let data = b"Hello from iroh-blobs test data for p2p sync";
     let desc = engine
-        .create_blob(data, "test.txt", "text/plain", Some("node-endpoint-123"))
+        .create_blob(data, "test.txt", "text/plain")
         .expect("create blob failed");
 
     assert_eq!(desc.name, "test.txt");
     assert_eq!(desc.media_type, "text/plain");
-    assert_eq!(desc.size, data.len());
-    assert!(!desc.hash.is_empty());
-    assert!(!desc.ticket.is_empty());
+    assert_eq!(desc.size, data.len() as u64);
 
     // Verify presence and read back
-    assert!(engine.has_blob(&desc.hash));
+    assert!(engine.has_blob(&desc.blob_id));
     let retrieved = engine
-        .get_blob(&desc.hash)
+        .get_blob(&desc.blob_id)
         .expect("get blob failed")
         .expect("blob not found");
     assert_eq!(retrieved, data);
@@ -270,29 +268,24 @@ fn test_blob_engine_storage_and_verification() {
     // Verify valid bytes vs corrupted bytes
     assert!(
         engine
-            .verify_blob(&desc.hash, data)
+            .verify_blob(&desc.blob_id, data)
             .expect("verification failed")
     );
     assert!(
         !engine
-            .verify_blob(&desc.hash, b"corrupted data")
+            .verify_blob(&desc.blob_id, b"corrupted data")
             .expect("verification failed")
     );
 }
 
 #[test]
 fn test_blob_ticket_parsing() {
-    let engine = BlobEngine::new();
-    let data = b"Sample artifact content";
-    let desc = engine
-        .create_blob(
-            data,
-            "sample.pdf",
-            "application/pdf",
-            Some("node-endpoint-abc"),
-        )
-        .expect("create blob failed");
-    let parsed = BlobEngine::parse_ticket(&desc.ticket).expect("parse ticket failed");
-    assert_eq!(parsed.hash, desc.hash);
-    assert_eq!(parsed.node, "node-endpoint-abc");
+    let hash = BlobEngine::hash_for_data(b"Sample artifact content")
+        .to_hex()
+        .to_string();
+    let node = iroh::SecretKey::from_bytes(&[7; 32]).public();
+    let ticket = BlobEngine::create_ticket(&hash, &node.to_string()).unwrap();
+    let parsed = BlobEngine::parse_ticket(&ticket).unwrap();
+    assert_eq!(parsed.hash, hash);
+    assert_eq!(parsed.node, node.to_string());
 }

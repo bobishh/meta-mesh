@@ -1,14 +1,18 @@
 use super::*;
 use crate::{
     PublicIdentity, SignedEnvelope, WorkspaceAuthority, WorkspaceWriteAuthorizationSnapshot,
-    authorization::{ValidatedWorkspaceWriteAuthorizationContext, WorkspaceDepartureEvidence,
-        WorkspaceDeviceRevocationEvidence},
+    authorization::{
+        ValidatedWorkspaceWriteAuthorizationContext, WorkspaceDepartureEvidence,
+        WorkspaceDeviceRevocationEvidence,
+    },
     history_archive::history_archive_object_id,
     history_archive_coverage::{HistoryArchiveCoverageSummary, verify_receipt},
     history_archive_crypto::HistoryArchiveEncryptionScope,
-    history_capture::{HistoryArchiveEncryptedReader, HistoryArchiveObjectBinding, read_history_archive_control,
+    history_capture::{
+        HistoryArchiveEncryptedReader, HistoryArchiveObjectBinding, read_history_archive_control,
         read_history_archive_source_document, resolve_history_archive_ciphertext_id,
-        verify_history_control_json, verify_exact_history_json},
+        verify_exact_history_json, verify_history_control_json,
+    },
     history_preparation::authority_digest_snapshot,
     history_rebase::history_current_state_digest,
 };
@@ -53,7 +57,9 @@ pub struct VerifiedReceivedHistoryBaseline {
 }
 
 fn validate_basis_document_length(length: usize) -> Result<(), String> {
-    if length == 0 || length > MAX_HISTORY_BASIS_DOCUMENT_BYTES { return Err("Compact history document exceeds its content size limit".into()); }
+    if length == 0 || length > MAX_HISTORY_BASIS_DOCUMENT_BYTES {
+        return Err("Compact history document exceeds its content size limit".into());
+    }
     Ok(())
 }
 
@@ -69,8 +75,16 @@ pub fn verify_received_owner_attested_history_baseline(
     previous: Option<&VerifiedReceivedHistoryBaseline>,
     reader: &mut impl HistoryArchiveEncryptedReader,
 ) -> Result<VerifiedReceivedHistoryBaseline, String> {
-    verify_encrypted_owner_attested_baseline(signed_json, baseline_document, scope, pinned_storage,
-        trusted_scope_authority, previous, reader, None)
+    verify_encrypted_owner_attested_baseline(
+        signed_json,
+        baseline_document,
+        scope,
+        pinned_storage,
+        trusted_scope_authority,
+        previous,
+        reader,
+        None,
+    )
 }
 
 /// Verify an archive using the application policy ID pinned by the receiver.
@@ -85,8 +99,16 @@ pub fn verify_received_owner_attested_history_baseline_with_policy(
     policy_id: &str,
 ) -> Result<VerifiedReceivedHistoryBaseline, String> {
     crate::history_preparation::validate_application_policy_id(policy_id)?;
-    verify_encrypted_owner_attested_baseline(signed_json, baseline_document, scope, pinned_storage,
-        trusted_scope_authority, previous, reader, Some(policy_id))
+    verify_encrypted_owner_attested_baseline(
+        signed_json,
+        baseline_document,
+        scope,
+        pinned_storage,
+        trusted_scope_authority,
+        previous,
+        reader,
+        Some(policy_id),
+    )
 }
 
 fn verify_encrypted_owner_attested_baseline(
@@ -99,12 +121,21 @@ fn verify_encrypted_owner_attested_baseline(
     reader: &mut impl HistoryArchiveEncryptedReader,
     policy_id: Option<&str>,
 ) -> Result<VerifiedReceivedHistoryBaseline, String> {
-    let mut received = verify_owner_attested_core(signed_json, baseline_document, trusted_scope_authority, previous, policy_id)?;
+    let mut received = verify_owner_attested_core(
+        signed_json,
+        baseline_document,
+        trusted_scope_authority,
+        previous,
+        policy_id,
+    )?;
     let payload = &received.envelope.payload;
     let (storage, _) = payload.storage_binding()?;
-    if scope.key_epoch == 0 || storage.key_epoch != scope.key_epoch ||
-        storage.key_digest != history_archive_object_id(&scope.key) ||
-        &storage.authority != pinned_storage || pinned_storage.scope_id != scope.scope_id {
+    if scope.key_epoch == 0
+        || storage.key_epoch != scope.key_epoch
+        || storage.key_digest != history_archive_object_id(&scope.key)
+        || &storage.authority != pinned_storage
+        || pinned_storage.scope_id != scope.scope_id
+    {
         return Err("Received baseline storage scope is not pinned".into());
     }
     verify_coverage(payload, scope, pinned_storage, reader)?;
@@ -116,7 +147,8 @@ fn verify_encrypted_owner_attested_baseline(
 /// One authority path for encrypted storage and authorized peer plaintext relay.
 /// Storage correspondence is established separately by the selected read adapter.
 pub(super) fn verify_owner_attested_core(
-    signed_json: &[u8], baseline_document: &[u8],
+    signed_json: &[u8],
+    baseline_document: &[u8],
     trusted_scope_authority: &crate::ScopeAuthoritySnapshot,
     previous: Option<&VerifiedReceivedHistoryBaseline>,
     policy_id: Option<&str>,
@@ -132,11 +164,16 @@ pub(super) fn verify_owner_attested_core(
         &serde_json::to_value(&envelope).map_err(|_| "Invalid received baseline encoding")?,
     )?;
     let payload = &envelope.payload;
-    let scope_snapshot = payload.scope_authority.as_ref()
+    let scope_snapshot = payload
+        .scope_authority
+        .as_ref()
         .ok_or("Owner-attested baseline lacks signed scope authority")?;
-    let current_control = payload.current_control.as_ref()
+    let current_control = payload
+        .current_control
+        .as_ref()
         .ok_or("Owner-attested baseline lacks current control checkpoint")?;
-    let claimed_scope_epoch = payload.scope_control_epoch
+    let claimed_scope_epoch = payload
+        .scope_control_epoch
         .ok_or("Owner-attested baseline lacks scope control epoch")?;
     validate_optional_archive_storage(payload)?;
     if payload.kind != "workspace-history-baseline"
@@ -146,25 +183,36 @@ pub(super) fn verify_owner_attested_core(
         || payload.workspace_id.is_empty()
         || payload.history_epoch == 0
         || payload.control_epoch == 0
-        || payload.archive.kind != "workspace-history-catalogue" || payload.archive.version != 1
+        || payload.archive.kind != "workspace-history-catalogue"
+        || payload.archive.version != 1
         || payload.archive.admission_revision != payload.admission_revision
         || payload.archive.authority_revision != payload.authority_revision
         || payload.archive.context.workspace_id != payload.workspace_id
         || payload.archive.context.history_epoch != payload.history_epoch
         || payload.archive.context.index_id != "catalogue"
         || payload.archive.change_count > 1_048_576
-        || payload.archive.change_count != payload.archive.admitted_count
-            .checked_add(payload.archive.pending_count)
-            .and_then(|count| count.checked_add(payload.archive.quarantined_count))
-            .ok_or("Archive classification count overflow")?
-        || !policy_id.map_or_else(|| super::legacy_admission_policy_supported(&payload.admission_policy),
-            |expected| expected == payload.admission_policy)
+        || payload.archive.change_count
+            != payload
+                .archive
+                .admitted_count
+                .checked_add(payload.archive.pending_count)
+                .and_then(|count| count.checked_add(payload.archive.quarantined_count))
+                .ok_or("Archive classification count overflow")?
+        || !policy_id.map_or_else(
+            || super::legacy_admission_policy_supported(&payload.admission_policy),
+            |expected| expected == payload.admission_policy,
+        )
     {
         return Err("Invalid owner-attested baseline context or required policy floor".into());
     }
     let mut id_input = serde_json::to_value(payload).map_err(|_| "Invalid baseline payload")?;
-    id_input.as_object_mut().ok_or("Invalid baseline payload")?.remove("baselineId");
-    if payload.baseline_id != history_archive_object_id(crate::canonicalize_json(&id_input)?.as_bytes()) {
+    id_input
+        .as_object_mut()
+        .ok_or("Invalid baseline payload")?
+        .remove("baselineId");
+    if payload.baseline_id
+        != history_archive_object_id(crate::canonicalize_json(&id_input)?.as_bytes())
+    {
         return Err("Owner-attested baseline identifier does not match its payload".into());
     }
     for hashes in [&payload.source_heads, &payload.admitted_heads] {
@@ -180,7 +228,9 @@ pub(super) fn verify_owner_attested_core(
     let genesis_creator = &scope_snapshot.genesis.payload.creator;
     let trusted_creator = &trusted_scope_authority.genesis.payload.creator;
     let merged_scope = crate::merge_scope_authority_snapshots_at(
-        Some(trusted_scope_authority), scope_snapshot, 0,
+        Some(trusted_scope_authority),
+        scope_snapshot,
+        0,
     )?;
     if validated_scope.scope_id != payload.workspace_id
         || validated_scope.control_epoch != claimed_scope_epoch
@@ -198,12 +248,24 @@ pub(super) fn verify_owner_attested_core(
     }
     let control: ArchivedControl = serde_json::from_slice(&control_bytes)
         .map_err(|_| "Invalid owner-attested current control checkpoint")?;
-    if serde_json::to_value(&control).map_err(|_| "Invalid current control checkpoint")? != *current_control {
+    if serde_json::to_value(&control).map_err(|_| "Invalid current control checkpoint")?
+        != *current_control
+    {
         return Err("Owner-attested control checkpoint is not in its exact schema".into());
     }
-    let checkpoint_epoch = control.ownership_transfers.iter().map(|item| item.payload.epoch)
-        .chain(control.succession_claims.iter().map(|item| item.payload.epoch))
-        .chain(std::iter::once(control.genesis_epoch)).max().unwrap_or(0);
+    let checkpoint_epoch = control
+        .ownership_transfers
+        .iter()
+        .map(|item| item.payload.epoch)
+        .chain(
+            control
+                .succession_claims
+                .iter()
+                .map(|item| item.payload.epoch),
+        )
+        .chain(std::iter::once(control.genesis_epoch))
+        .max()
+        .unwrap_or(0);
     let mut authority_hash = Sha256::new();
     authority_hash.update(b"MESH-HISTORY/1/authority\0");
     authority_hash.update(crate::canonicalize_json(current_control)?.as_bytes());
@@ -214,16 +276,27 @@ pub(super) fn verify_owner_attested_core(
         || checkpoint_epoch != payload.control_epoch
         || URL_SAFE_NO_PAD.encode(authority_hash.finalize()) != payload.authority_revision
     {
-        return Err("Owner-attested current control checkpoint does not match its signed authority".into());
+        return Err(
+            "Owner-attested current control checkpoint does not match its signed authority".into(),
+        );
     }
     if let Some(previous) = previous {
         let old = &previous.envelope.payload;
         if payload.previous_baseline_id.as_deref() != Some(old.baseline_id.as_str())
-            || payload.history_epoch != old.history_epoch.checked_add(1).ok_or("History epoch overflow")?
-            || old.scope_authority.as_ref().is_some_and(|scope| scope.genesis != scope_snapshot.genesis)
+            || payload.history_epoch
+                != old
+                    .history_epoch
+                    .checked_add(1)
+                    .ok_or("History epoch overflow")?
+            || old
+                .scope_authority
+                .as_ref()
+                .is_some_and(|scope| scope.genesis != scope_snapshot.genesis)
             || !super::proposal::preserves_control(&previous.control, current_control)
         {
-            return Err("Owner-attested baseline does not extend the verified current state".into());
+            return Err(
+                "Owner-attested baseline does not extend the verified current state".into(),
+            );
         }
     }
 
@@ -232,32 +305,54 @@ pub(super) fn verify_owner_attested_core(
         public_key: validated_scope.controller.public_key.clone(),
         certificates: validated_scope.controller.certificates.clone(),
     };
-    let identity = PublicIdentity { person_id: owner.person_id.clone(),
-        public_key: owner.public_key.clone(), display_name: String::new() };
-    crate::verify_device_signed_envelope(&identity, &payload.device_id, &payload.certificates,
-        &SignedEnvelope { payload: payload.clone(), signer_key_id: envelope.signer_key_id.clone(),
-            signature: envelope.signature.clone() }, HISTORY_BASELINE_DOMAIN)?;
+    let identity = PublicIdentity {
+        person_id: owner.person_id.clone(),
+        public_key: owner.public_key.clone(),
+        display_name: String::new(),
+    };
+    crate::verify_device_signed_envelope(
+        &identity,
+        &payload.device_id,
+        &payload.certificates,
+        &SignedEnvelope {
+            payload: payload.clone(),
+            signer_key_id: envelope.signer_key_id.clone(),
+            signature: envelope.signature.clone(),
+        },
+        HISTORY_BASELINE_DOMAIN,
+    )?;
     verify_basis_document(payload, baseline_document)?;
     let saved_control = current_control.clone();
-    Ok(VerifiedReceivedHistoryBaseline { envelope, original_json: signed_json.to_vec(),
-        document: baseline_document.to_vec(), control_json: control_bytes, owner, control: saved_control, encrypted_correspondence: false })
+    Ok(VerifiedReceivedHistoryBaseline {
+        envelope,
+        original_json: signed_json.to_vec(),
+        document: baseline_document.to_vec(),
+        control_json: control_bytes,
+        owner,
+        control: saved_control,
+        encrypted_correspondence: false,
+    })
 }
-
 
 fn validate_optional_archive_storage(payload: &HistoryBaselinePayload) -> Result<(), String> {
     if payload.storage.is_none() && payload.locator_root.is_none() {
         return Ok(());
     }
     let (storage, locator) = payload.storage_binding()?;
-    if storage.key_epoch == 0 || !canonical_digest(&storage.key_digest) ||
-        !valid_locator(payload, locator) ||
-        storage.data_transition_id == storage.directory_transition_id {
+    if storage.key_epoch == 0
+        || !canonical_digest(&storage.key_digest)
+        || !valid_locator(payload, locator)
+        || storage.data_transition_id == storage.directory_transition_id
+    {
         return Err("Invalid encrypted history archive context".into());
     }
     Ok(())
 }
 
-fn valid_locator(payload: &HistoryBaselinePayload, locator: &crate::history_locator::HistoryArchiveLocatorRoot) -> bool {
+fn valid_locator(
+    payload: &HistoryBaselinePayload,
+    locator: &crate::history_locator::HistoryArchiveLocatorRoot,
+) -> bool {
     locator.context.workspace_id == payload.workspace_id
         && locator.context.history_epoch == payload.history_epoch
         && locator.context.index_id == "archive-locators"
@@ -266,11 +361,21 @@ fn valid_locator(payload: &HistoryBaselinePayload, locator: &crate::history_loca
 }
 
 impl VerifiedReceivedHistoryBaseline {
-    pub fn envelope(&self) -> &HistoryBaselineEnvelope { &self.envelope }
-    pub fn original_json(&self) -> &[u8] { &self.original_json }
-    pub fn document(&self) -> &[u8] { &self.document }
-    pub fn control_json(&self) -> &[u8] { &self.control_json }
-    pub fn owner(&self) -> &WorkspaceAuthority { &self.owner }
+    pub fn envelope(&self) -> &HistoryBaselineEnvelope {
+        &self.envelope
+    }
+    pub fn original_json(&self) -> &[u8] {
+        &self.original_json
+    }
+    pub fn document(&self) -> &[u8] {
+        &self.document
+    }
+    pub fn control_json(&self) -> &[u8] {
+        &self.control_json
+    }
+    pub fn owner(&self) -> &WorkspaceAuthority {
+        &self.owner
+    }
     pub fn storage_verification(&self) -> &'static str {
         if self.encrypted_correspondence {
             "encrypted-correspondence"
@@ -289,7 +394,10 @@ impl VerifiedReceivedHistoryBaseline {
         crate::history_preparation::validate_application_policy_id(policy_id)?;
         self.admit_tail_with_content(
             input,
-            crate::history_preparation::HistoryPolicyVersions { current: policy_id, compatible: &[] },
+            crate::history_preparation::HistoryPolicyVersions {
+                current: policy_id,
+                compatible: &[],
+            },
             &mut crate::causal_admission::ApplicationContent(&mut policy),
         )
     }
@@ -309,7 +417,10 @@ impl VerifiedReceivedHistoryBaseline {
         crate::causal_admission::evaluate_tail(input, &basis_hash, content)
     }
 
-    fn verify_tail_basis(&self, input: &crate::causal_admission::CausalAdmissionInput) -> Result<String, String> {
+    fn verify_tail_basis(
+        &self,
+        input: &crate::causal_admission::CausalAdmissionInput,
+    ) -> Result<String, String> {
         let payload = &self.envelope.payload;
         if input.snapshot.workspace_id != payload.workspace_id {
             return Err("History tail belongs to another workspace".into());
@@ -321,15 +432,23 @@ impl VerifiedReceivedHistoryBaseline {
         let mut compact = automerge::AutoCommit::load(&self.document)
             .map_err(|_| "Verified history basis is corrupt")?;
         let compact_changes = compact.get_changes(&[]);
-        if compact_changes.len() != 1 || compact_changes[0].hash().to_string() != payload.genesis_hash {
+        if compact_changes.len() != 1
+            || compact_changes[0].hash().to_string() != payload.genesis_hash
+        {
             return Err("Verified compact history basis must contain one root change".into());
         }
         let basis_hash = compact_changes[0].hash().to_string();
         let mut active = automerge::AutoCommit::load(&input.snapshot.document)
             .map_err(|_| "History tail document is invalid")?;
         let active_changes = active.get_changes(&[]);
-        if !active_changes.iter().any(|change| change.hash().to_string() == basis_hash)
-            || active_changes.iter().filter(|change| change.deps().is_empty()).count() != 1
+        if !active_changes
+            .iter()
+            .any(|change| change.hash().to_string() == basis_hash)
+            || active_changes
+                .iter()
+                .filter(|change| change.deps().is_empty())
+                .count()
+                != 1
         {
             return Err("History tail does not descend from the verified compact basis".into());
         }
@@ -337,13 +456,24 @@ impl VerifiedReceivedHistoryBaseline {
     }
 
     /// Historical lookup follows only the exact signed parent and preserved authority ledger.
-    pub fn verify_previous_baseline(&self, previous: &VerifiedReceivedHistoryBaseline) -> Result<(), String> {
+    pub fn verify_previous_baseline(
+        &self,
+        previous: &VerifiedReceivedHistoryBaseline,
+    ) -> Result<(), String> {
         let payload = &self.envelope.payload;
         let old = &previous.envelope.payload;
-        if payload.workspace_id != old.workspace_id || payload.previous_baseline_id.as_deref() != Some(old.baseline_id.as_str()) ||
-            payload.history_epoch != old.history_epoch.checked_add(1).ok_or("History epoch overflow")? ||
-            old.scope_authority.as_ref().is_some_and(|scope| Some(&scope.genesis) != payload.scope_authority.as_ref().map(|value| &value.genesis)) ||
-            !super::proposal::preserves_control(&previous.control, &self.control) {
+        if payload.workspace_id != old.workspace_id
+            || payload.previous_baseline_id.as_deref() != Some(old.baseline_id.as_str())
+            || payload.history_epoch
+                != old
+                    .history_epoch
+                    .checked_add(1)
+                    .ok_or("History epoch overflow")?
+            || old.scope_authority.as_ref().is_some_and(|scope| {
+                Some(&scope.genesis) != payload.scope_authority.as_ref().map(|value| &value.genesis)
+            })
+            || !super::proposal::preserves_control(&previous.control, &self.control)
+        {
             return Err("Historical baseline is not the exact verified predecessor".into());
         }
         Ok(())
@@ -352,9 +482,13 @@ impl VerifiedReceivedHistoryBaseline {
     /// A received baseline becomes a proposal parent only after this Native
     /// verifier has authenticated its exact owner signature and scope anchor.
     pub fn proposal_parent(&self) -> super::VerifiedHistoryBaselineAttestation {
-        super::VerifiedHistoryBaselineAttestation { envelope: self.envelope.clone(),
-            original_json: self.original_json.clone(), document: self.document.clone(),
-            owner: self.owner.clone(), control: self.control.clone() }
+        super::VerifiedHistoryBaselineAttestation {
+            envelope: self.envelope.clone(),
+            original_json: self.original_json.clone(),
+            document: self.document.clone(),
+            owner: self.owner.clone(),
+            control: self.control.clone(),
+        }
     }
 }
 
@@ -378,7 +512,8 @@ pub fn verify_received_history_baseline(
         .map_err(|_| "Invalid received history baseline schema")?;
     verify_exact_history_json(
         signed_json,
-        &serde_json::to_value(&envelope).map_err(|_| "Invalid received history baseline encoding")?,
+        &serde_json::to_value(&envelope)
+            .map_err(|_| "Invalid received history baseline encoding")?,
     )?;
     let payload = &envelope.payload;
     validate_payload_basics(payload, scope, pinned_storage)?;
@@ -387,7 +522,8 @@ pub fn verify_received_history_baseline(
     // The archive roots are untrusted until the recovered control chain verifies
     // the signer. Local scope/key bounds and guarded reads constrain this lookup.
     let control_bytes = read_history_archive_control(scope, &payload.archive, locator, reader)?;
-    let source_document = read_history_archive_source_document(scope, &payload.archive, locator, reader)?;
+    let source_document =
+        read_history_archive_source_document(scope, &payload.archive, locator, reader)?;
     let control: ArchivedControl = serde_json::from_slice(&control_bytes)
         .map_err(|_| "Invalid archived workspace control schema")?;
     let snapshot = WorkspaceWriteAuthorizationSnapshot {
@@ -470,7 +606,8 @@ fn validate_payload_basics(
         || payload.control_epoch == 0
         || payload.required_reader_capability != HISTORY_BASELINE_LEGACY_CAPABILITY
         || payload.required_writer_capability != HISTORY_BASELINE_LEGACY_CAPABILITY
-        || payload.scope_authority.is_some() || payload.scope_control_epoch.is_some()
+        || payload.scope_authority.is_some()
+        || payload.scope_control_epoch.is_some()
         || payload.current_control.is_some()
         || storage.key_epoch != scope.key_epoch
         || storage.key_digest != history_archive_object_id(&scope.key)
@@ -484,7 +621,10 @@ fn validate_payload_basics(
         || payload.archive.authority_revision != payload.authority_revision
         || payload.archive.change_count > 1_048_576
         || payload.archive.change_count
-            != payload.archive.admitted_count.checked_add(payload.archive.pending_count)
+            != payload
+                .archive
+                .admitted_count
+                .checked_add(payload.archive.pending_count)
                 .and_then(|count| count.checked_add(payload.archive.quarantined_count))
                 .ok_or("Archive classification count overflow")?
         || !super::legacy_admission_policy_supported(&payload.admission_policy)
@@ -494,7 +634,10 @@ fn validate_payload_basics(
         return Err("Invalid received history baseline context or capability".into());
     }
     let mut id_input = serde_json::to_value(payload).map_err(|_| "Invalid baseline payload")?;
-    id_input.as_object_mut().ok_or("Invalid baseline payload")?.remove("baselineId");
+    id_input
+        .as_object_mut()
+        .ok_or("Invalid baseline payload")?
+        .remove("baselineId");
     let expected_id = history_archive_object_id(crate::canonicalize_json(&id_input)?.as_bytes());
     if payload.baseline_id != expected_id {
         return Err("Received baseline identifier does not match its payload".into());
@@ -522,7 +665,11 @@ fn verify_parent(
         Some(previous) => {
             let parent = &previous.envelope.payload;
             if payload.workspace_id != parent.workspace_id
-                || payload.history_epoch != parent.history_epoch.checked_add(1).ok_or("History epoch overflow")?
+                || payload.history_epoch
+                    != parent
+                        .history_epoch
+                        .checked_add(1)
+                        .ok_or("History epoch overflow")?
                 || payload.previous_baseline_id.as_deref() != Some(parent.baseline_id.as_str())
                 || payload.control_epoch < parent.control_epoch
                 || !super::proposal::preserves_control(&previous.control, current_control)
@@ -531,7 +678,11 @@ fn verify_parent(
             }
             let mut source = AutoCommit::load(source_document)
                 .map_err(|_| "Invalid archived source document")?;
-            if !source.get_changes(&[]).iter().any(|change| change.hash().to_string() == parent.genesis_hash) {
+            if !source
+                .get_changes(&[])
+                .iter()
+                .any(|change| change.hash().to_string() == parent.genesis_hash)
+            {
                 return Err("Received baseline omits the previous verified basis".into());
             }
             Ok(())
@@ -539,9 +690,17 @@ fn verify_parent(
     }
 }
 
-fn verify_source_heads(payload: &HistoryBaselinePayload, source_document: &[u8]) -> Result<(), String> {
-    let mut source = AutoCommit::load(source_document).map_err(|_| "Invalid archived source document")?;
-    let mut heads = source.get_heads().iter().map(ToString::to_string).collect::<Vec<_>>();
+fn verify_source_heads(
+    payload: &HistoryBaselinePayload,
+    source_document: &[u8],
+) -> Result<(), String> {
+    let mut source =
+        AutoCommit::load(source_document).map_err(|_| "Invalid archived source document")?;
+    let mut heads = source
+        .get_heads()
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
     heads.sort_unstable();
     if heads != payload.source_heads {
         return Err("Received baseline source frontier differs from archived document".into());
@@ -557,14 +716,19 @@ fn verify_basis_document(payload: &HistoryBaselinePayload, document: &[u8]) -> R
     }
     let mut basis = AutoCommit::load(document).map_err(|_| "Invalid received baseline document")?;
     let changes = basis.get_changes(&[]);
-    if changes.len() != 1 || changes[0].hash().to_string() != payload.genesis_hash
+    if changes.len() != 1
+        || changes[0].hash().to_string() != payload.genesis_hash
         || basis.get_heads().len() != 1
         || basis.get_heads()[0].to_string() != payload.genesis_hash
     {
         return Err("Received baseline is not a single admitted basis change".into());
     }
-    let message: Value = serde_json::from_str(changes[0].message().ok_or("Missing baseline genesis metadata")?)
-        .map_err(|_| "Invalid baseline genesis metadata")?;
+    let message: Value = serde_json::from_str(
+        changes[0]
+            .message()
+            .ok_or("Missing baseline genesis metadata")?,
+    )
+    .map_err(|_| "Invalid baseline genesis metadata")?;
     if message["kind"] != "workspace-history-basis"
         || message["version"] != 1
         || message["workspaceId"] != payload.workspace_id
@@ -623,9 +787,14 @@ pub(super) fn verify_received_receipt(
     transition_id: &str,
 ) -> Result<(), String> {
     let p = &receipt.payload;
-    if p.height == 0 || p.height >= 32 || p.object_count == 0 || p.object_count > 1_048_576
-        || p.first_object_id.as_str() > p.last_object_id.as_str() || !p.root_covered
-        || !canonical_digest(&p.first_object_id) || !canonical_digest(&p.last_object_id)
+    if p.height == 0
+        || p.height >= 32
+        || p.object_count == 0
+        || p.object_count > 1_048_576
+        || p.first_object_id.as_str() > p.last_object_id.as_str()
+        || !p.root_covered
+        || !canonical_digest(&p.first_object_id)
+        || !canonical_digest(&p.last_object_id)
         || !canonical_digest(&p.set_digest)
     {
         return Err("Invalid received archive coverage summary".into());
@@ -649,13 +818,25 @@ pub(super) fn verify_received_receipt(
 }
 
 fn control_epoch(snapshot: &WorkspaceWriteAuthorizationSnapshot) -> u64 {
-    snapshot.ownership_transfers.iter().map(|item| item.payload.epoch)
-        .chain(snapshot.succession_claims.iter().map(|item| item.payload.epoch))
-        .chain(std::iter::once(snapshot.genesis_epoch)).max().unwrap_or(0)
+    snapshot
+        .ownership_transfers
+        .iter()
+        .map(|item| item.payload.epoch)
+        .chain(
+            snapshot
+                .succession_claims
+                .iter()
+                .map(|item| item.payload.epoch),
+        )
+        .chain(std::iter::once(snapshot.genesis_epoch))
+        .max()
+        .unwrap_or(0)
 }
 
 fn canonical_digest(value: &str) -> bool {
-    let Ok(bytes) = URL_SAFE_NO_PAD.decode(value) else { return false; };
+    let Ok(bytes) = URL_SAFE_NO_PAD.decode(value) else {
+        return false;
+    };
     bytes.len() == 32 && URL_SAFE_NO_PAD.encode(bytes) == value
 }
 

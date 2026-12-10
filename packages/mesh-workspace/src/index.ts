@@ -645,3 +645,5 @@ export async function createWorkspaceDeparture(profile: LocalProfile, workspaceI
 export function verifyWorkspaceDeparture(value: WorkspaceDeparture, workspaceId: string): WorkspaceDeparture {
   return { record: meshRustRuntime().state.verifyWorkspaceDeparture(value.record, workspaceId, value.authority, Date.now()) as WorkspaceDeparture["record"], authority: value.authority }
 }
+
+export * from "./browserRuntime"

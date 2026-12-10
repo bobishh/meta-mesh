@@ -2082,8 +2082,10 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "automerge",
+ "bao-tree",
  "base64 0.22.1",
  "bip39",
+ "blake3",
  "ed25519-compact",
  "hkdf",
  "pbkdf2",
@@ -2104,6 +2106,7 @@ dependencies = [
  "getrandom 0.2.17",
  "js-sys",
  "meta-mesh-core",
+ "meta-mesh-workspace",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
@@ -2117,6 +2120,22 @@ dependencies = [
  "anyhow",
  "iroh",
  "tokio",
+]
+
+[[package]]
+name = "meta-mesh-workspace"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "automerge",
+ "base64 0.22.1",
+ "blake3",
+ "meta-mesh-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "time",
+ "wasm-bindgen",
 ]
 
 [[package]]

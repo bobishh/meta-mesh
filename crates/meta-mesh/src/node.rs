@@ -40,13 +40,17 @@ impl BrowserNode {
             }
             None => SecretKey::generate(),
         };
-        let mut builder = BrowserWebRtcNode::builder(BrowserWebRtcNodeConfig::default(), secret_key)
-            .accept_facade(ALPN);
+        let mut builder =
+            BrowserWebRtcNode::builder(BrowserWebRtcNodeConfig::default(), secret_key)
+                .accept_facade(ALPN);
         if let Some(urls) = relay_urls {
-            let urls = urls.into_iter().map(|url| {
-                url.parse::<RelayUrl>()
-                    .map_err(|err| JsError::new(&format!("Invalid Iroh relay URL: {err}")))
-            }).collect::<Result<Vec<_>, _>>()?;
+            let urls = urls
+                .into_iter()
+                .map(|url| {
+                    url.parse::<RelayUrl>()
+                        .map_err(|err| JsError::new(&format!("Invalid Iroh relay URL: {err}")))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             builder = builder.relay_urls(urls);
         }
         let inner = builder.spawn().await?;
@@ -82,7 +86,10 @@ impl BrowserNode {
     }
 
     #[wasm_bindgen(js_name = dialWebRtc)]
-    pub async fn dial_web_rtc(&self, remote_endpoint: String) -> Result<BrowserConnection, JsValue> {
+    pub async fn dial_web_rtc(
+        &self,
+        remote_endpoint: String,
+    ) -> Result<BrowserConnection, JsValue> {
         let inner = self
             .inner
             .dial(&remote_endpoint, ALPN, BrowserDialOptions::webrtc_only())
@@ -206,6 +213,21 @@ impl BrowserStream {
     pub async fn read(&self, maximum_bytes: Option<usize>) -> Result<Vec<u8>, JsValue> {
         let maximum_bytes = effective_read_limit(maximum_bytes, DEFAULT_STREAM_READ_BYTES);
         self.inner.read_to_end(maximum_bytes).await
+    }
+
+    #[wasm_bindgen(js_name = readSome)]
+    pub async fn read_some(&self, maximum_bytes: usize) -> Result<Vec<u8>, JsValue> {
+        let limit = effective_read_limit(Some(maximum_bytes), DEFAULT_STREAM_READ_BYTES);
+        if limit == 0 {
+            return Err(JsValue::from_str(
+                "Incremental read requires a nonzero limit",
+            ));
+        }
+        Ok(self
+            .inner
+            .read_chunk(limit)
+            .await?
+            .map_or_else(Vec::new, |chunk| chunk.to_vec()))
     }
 
     #[wasm_bindgen(js_name = readPairingFrame)]

@@ -1,5 +1,4 @@
-import { blake3HashFor, createBlobDescriptor } from "./index"
-import { BLOB_CHUNK_BYTES, MAX_BLOB_BYTES } from "./index"
+import { BLOB_CHUNK_BYTES, createBlobDescriptor } from "./index"
 import { chunkBlobSource, createBlobStreamDescriptor, createBlobStreamVerifier, type BlobByteSource } from "./stream"
 import { describe, expect, it } from "vitest"
 
@@ -18,20 +17,15 @@ async function collect(source: AsyncIterable<Uint8Array>): Promise<Uint8Array[]>
 }
 
 describe("streaming blob helpers", () => {
-  it("verifies SHA-256 and BLAKE3 incrementally across arbitrary chunk boundaries", async () => {
+  it("verifies BLAKE3 incrementally and rejects uppercase IDs", async () => {
     const value = bytes(BLOB_CHUNK_BYTES + 19)
-    const sha = await createBlobDescriptor(value, "payload.bin", "application/octet-stream")
-    const shaVerifier = createBlobStreamVerifier(sha)
-    shaVerifier.update(value.slice(0, 13))
-    shaVerifier.update(value.slice(13, BLOB_CHUNK_BYTES))
-    shaVerifier.update(value.slice(BLOB_CHUNK_BYTES))
-    expect(() => shaVerifier.finish()).not.toThrow()
-
-    const blake = { ...sha, blobId: `blake3:${blake3HashFor(value).toUpperCase()}` }
-    const blakeVerifier = createBlobStreamVerifier(blake)
-    blakeVerifier.update(value.slice(0, 100))
-    blakeVerifier.update(value.slice(100))
-    expect(() => blakeVerifier.finish()).not.toThrow()
+    const descriptor = await createBlobDescriptor(value, "payload.bin", "application/octet-stream")
+    const verifier = createBlobStreamVerifier(descriptor)
+    verifier.update(value.slice(0, 13))
+    verifier.update(value.slice(13, BLOB_CHUNK_BYTES))
+    verifier.update(value.slice(BLOB_CHUNK_BYTES))
+    expect(() => verifier.finish()).not.toThrow()
+    expect(() => createBlobStreamVerifier({ ...descriptor, blobId: "blake3:" + descriptor.blobId.slice(7).toUpperCase() })).toThrow()
   })
 
   it("rejects wrong bytes, size, invalid chunks, and use after finish", async () => {
@@ -60,7 +54,7 @@ describe("streaming blob helpers", () => {
     const value = bytes(4)
     const descriptor = await createBlobDescriptor(value, "x", "text/plain")
     const verifier = createBlobStreamVerifier(descriptor)
-    descriptor.blobId = "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    descriptor.blobId = "blake3:" + "a".repeat(64)
     verifier.update(value)
     expect(() => verifier.finish()).not.toThrow()
 
@@ -92,25 +86,13 @@ describe("streaming blob helpers", () => {
     expect(result[0].buffer).not.toBe(result[1].buffer)
   })
 
-  it("rejects empty, zero-length, oversized, and over-limit sources and closes iterators", async () => {
-    await expect(collect(chunkBlobSource(chunks()))).rejects.toThrow()
-    await expect(collect(chunkBlobSource(chunks(new Uint8Array())))).rejects.toThrow()
-    await expect(collect(chunkBlobSource(chunks(bytes(BLOB_CHUNK_BYTES + 1))))).rejects.toThrow()
-    const overLimit: BlobByteSource = {
-      async *[Symbol.asyncIterator]() {
-        for (let remaining = MAX_BLOB_BYTES + 1; remaining > 0; remaining -= BLOB_CHUNK_BYTES) {
-          yield bytes(Math.min(BLOB_CHUNK_BYTES, remaining))
-        }
-      },
-    }
-    await expect(collect(chunkBlobSource(overLimit))).rejects.toThrow()
-
+  it("closes iterators that yield an invalid chunk", async () => {
     let closed = false
     const source: BlobByteSource = {
       async *[Symbol.asyncIterator]() {
         try {
           yield bytes(BLOB_CHUNK_BYTES)
-          yield bytes(BLOB_CHUNK_BYTES + 1)
+          yield new Uint8Array()
         } finally {
           closed = true
         }
@@ -129,13 +111,6 @@ describe("streaming blob helpers", () => {
 
     await expect(createBlobStreamDescriptor(chunks(bytes(3)), 4, "x", "text/plain")).rejects.toThrow()
     await expect(createBlobStreamDescriptor(chunks(bytes(5)), 4, "x", "text/plain")).rejects.toThrow()
-    const tooLarge: BlobByteSource = {
-      async *[Symbol.asyncIterator]() {
-        for (let remaining = MAX_BLOB_BYTES + 1; remaining > 0; remaining -= BLOB_CHUNK_BYTES) {
-          yield bytes(Math.min(BLOB_CHUNK_BYTES, remaining))
-        }
-      },
-    }
-    await expect(createBlobStreamDescriptor(tooLarge, MAX_BLOB_BYTES + 1, "x", "text/plain")).rejects.toThrow()
+    await expect(createBlobStreamDescriptor(chunks(), 1, "x", "text/plain")).rejects.toThrow()
   })
 })

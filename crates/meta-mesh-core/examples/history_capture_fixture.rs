@@ -11,7 +11,9 @@ use meta_mesh_core::{
         HistoryArchiveObjectBinding, HistoryArchiveWriter, HistoryOriginalEvidence,
         capture_workspace_history, history_control_value,
     },
-    history_preparation::{HistoryPolicyVersions, HistoryPreparationSigner, prepare_workspace_history_with_content},
+    history_preparation::{
+        HistoryPolicyVersions, HistoryPreparationSigner, prepare_workspace_history_with_content,
+    },
     public_key_from_seed, public_key_id, sign_device_certificate, sign_json_envelope,
 };
 use serde_json::{Value, json};
@@ -154,7 +156,10 @@ fn main() -> Result<(), String> {
             certificates: vec![certificate],
         },
         None,
-        HistoryPolicyVersions { current: "mesh-causal-admission@4", compatible: &[] },
+        HistoryPolicyVersions {
+            current: "mesh-causal-admission@4",
+            compatible: &[],
+        },
         &mut FixtureContent,
     )?;
     let capture = capture_workspace_history(

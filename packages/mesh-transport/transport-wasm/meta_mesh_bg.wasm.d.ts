@@ -43,6 +43,7 @@ export const browserstream_readPairingFrame: (a: number, b: number) => any;
 export const browserstream_readPairingFrameAdmitted: (a: number, b: number, c: any) => any;
 export const browserstream_readPairingOrRawPrefix: (a: number, b: number, c: number, d: number) => any;
 export const browserstream_readPairingOrRawPrefixAdmitted: (a: number, b: number, c: number, d: number, e: number, f: any) => any;
+export const browserstream_readSome: (a: number, b: number) => any;
 export const browserstream_reset: (a: number) => any;
 export const browserstream_send: (a: number, b: number, c: number) => any;
 export const mesh_version: () => [number, number];
@@ -64,7 +65,8 @@ export const wasmautomergesyncengine_prepareReceive: (a: number, b: number, c: n
 export const wasmautomergesyncengine_receive: (a: number, b: number, c: number, d: any, e: number, f: any) => [number, number, number];
 export const wasmautomergesyncengine_reset: (a: number, b: number, c: number, d: number, e: number) => void;
 export const wasmautomergesyncengine_saveDocument: (a: number, b: number, c: number) => [number, number, number, number];
-export const wasmblobengine_createBlob: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
+export const wasmblobengine_createBlob: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+export const wasmblobengine_createTicket: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const wasmblobengine_getBlob: (a: number, b: number, c: number) => [number, number, number, number];
 export const wasmblobengine_hasBlob: (a: number, b: number, c: number) => number;
 export const wasmblobengine_new: () => number;

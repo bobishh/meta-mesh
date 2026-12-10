@@ -8,6 +8,7 @@
     "./stream": "./src/stream.ts"
   },
   "dependencies": {
+    "@meta-uber/mesh-replication": "*",
     "@meta-uber/mesh-browser-store": "*",
     "@meta-uber/mesh-identity": "*",
     "@meta-uber/mesh-pairing": "*",

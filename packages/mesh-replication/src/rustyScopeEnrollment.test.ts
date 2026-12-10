@@ -20,7 +20,7 @@ async function fixture(scopeManagement: unknown = 0, challengePurposeOverride?: 
     if (url === `${origin}/.well-known/mesh-lighthouse`) return Response.json({
       protocolVersions: [2], publicOrigin: origin, service: { publicKey: servicePublicKey, serviceId },
       capabilities: { modes: ["blind"], applicationWrites: false, classification: false,
-        scopeManagement, scopeEnrollmentRetry: 1, writerPolicy: { version: 1, maximumWriterVersion: 2 } },
+        scopeManagement, scopeEnrollmentRetry: 1 },
     })
     if (url === `${origin}/v2/enrollment/challenge`) {
       const body = JSON.parse(String(init?.body)) as { identity: { personId: string }; deviceId: string; scopePurpose?: string }
@@ -38,9 +38,9 @@ async function fixture(scopeManagement: unknown = 0, challengePurposeOverride?: 
       const authorization = (body.authorization as { payload: Record<string, unknown> }).payload
       const receipt = await signEnvelope(serviceKeys.privateKey, {
         kind: "rusty-scope-policy-receipt", version: 1, serviceId, scopeId,
-        personId: owner.profile.identity.personId, revision: authorization.minimumWriterVersion === 2 ? 0 : 1,
+        personId: owner.profile.identity.personId, revision: 1,
         revoked: false, challengeId: "challenge-1",
-        authorizationHash: await sha256Base64Url(new TextEncoder().encode(canonicalizeJson(body.authorization))), minimumWriterVersion: 2,
+        authorizationHash: await sha256Base64Url(new TextEncoder().encode(canonicalizeJson(body.authorization))),
         ...(authorization.scopePurpose ? { scopePurpose: authorization.scopePurpose } : {}),
       }, serviceId, "RUSTY/2")
       return Response.json({ receipt })
@@ -65,8 +65,8 @@ it("Given a pinned Rusty service and current Identity device, When enrolling sco
     ensureManagementCurrent: async () => {}, signAuthorization, journal,
   })
 
-  const result = await client.enroll({ minimumWriterVersion: 2, requireExactRetry: true })
-  expect(result).toMatchObject({ policyRevision: 0, receipt: { payload: { scopePurpose: "person-identity" } } })
+  const result = await client.enroll({ requireExactRetry: true })
+  expect(result).toMatchObject({ policyRevision: 1, receipt: { payload: { scopePurpose: "person-identity" } } })
   const request = f.requestBodies[0]!
   expect(JSON.parse(String(f.fetcher.mock.calls.find(([url]) => String(url) === `${origin}/v2/enrollment/challenge`)?.[1]?.body)))
     .toMatchObject({ scopePurpose: "person-identity" })
@@ -76,7 +76,7 @@ it("Given a pinned Rusty service and current Identity device, When enrolling sco
     kind: "rusty-scope-enrollment", serviceId: f.serviceId, publicOrigin: origin, scopeId,
     personId: f.owner.profile.identity.personId, deviceId: f.owner.profile.device.deviceId,
     readTokenHash: await sha256Base64Url(new TextEncoder().encode(readToken)),
-    writeTokenHash: await sha256Base64Url(new TextEncoder().encode(writeToken)), minimumWriterVersion: 2,
+    writeTokenHash: await sha256Base64Url(new TextEncoder().encode(writeToken)),
     scopePurpose: "person-identity",
   })
   expect((request.challenge as { payload: Record<string, unknown> }).payload.scopePurpose).toBe("person-identity")
@@ -116,7 +116,7 @@ it("Given a managed service whose signed status confirms no scope or parent poli
     journal: { read: async () => undefined, prepare: vi.fn(), replace: vi.fn(), complete: vi.fn() },
   })
 
-  await expect(client.enroll({ minimumWriterVersion: 2, allowLegacyUnmanagedScope: true })).resolves.toMatchObject({ policyRevision: 0 })
+  await expect(client.enroll({ allowLegacyUnmanagedScope: true })).resolves.toMatchObject({ policyRevision: 1 })
   expect(f.requestBodies[0]).not.toHaveProperty("managementCapability")
 })
 
@@ -134,7 +134,7 @@ it("Given a saved enrollment request with substituted token evidence, When retry
   }
   const firstJournal = { read: async () => undefined, prepare: vi.fn(), replace: vi.fn(), complete: vi.fn() }
   const first = createRustyScopeEnrollmentClient({ ...base, journal: firstJournal })
-  await first.enroll({ minimumWriterVersion: 2, requireExactRetry: true })
+  await first.enroll({ requireExactRetry: true })
   const original = firstJournal.prepare.mock.calls[0]![1] as string
   const parsed = JSON.parse(original) as { authorization: { payload: Record<string, unknown> } }
   parsed.authorization.payload.readTokenHash = "substituted-token-hash"
@@ -144,7 +144,7 @@ it("Given a saved enrollment request with substituted token evidence, When retry
   const retry = createRustyScopeEnrollmentClient({ ...base,
     journal: { read: async () => ({ body: altered }), prepare: vi.fn(), replace: vi.fn(), complete: vi.fn() } })
 
-  await expect(retry.enroll({ minimumWriterVersion: 2, requireExactRetry: true })).rejects.toThrow(/binding|signature/i)
+  await expect(retry.enroll({ requireExactRetry: true })).rejects.toThrow(/binding|signature/i)
   expect(f.fetcher.mock.calls.map(([url]) => String(url))).toEqual([`${origin}/.well-known/mesh-lighthouse`])
   expect(f.requestBodies).toEqual([])
 })

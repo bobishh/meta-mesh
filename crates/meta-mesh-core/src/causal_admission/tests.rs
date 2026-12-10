@@ -4,9 +4,9 @@ use super::*;
 mod incremental_tests;
 
 use crate::{
-    DEFAULT_SIGNATURE_DOMAIN, DeviceCertificate, DeviceCertificatePayload,
-    WorkspaceAuthority, WorkspaceChangeAuthorization, WorkspaceChangeAuthorizationPayload,
-    WorkspaceGrant, WorkspaceGrantPayload, WorkspaceRole, WorkspaceWriteAuthorizationSnapshot,
+    DEFAULT_SIGNATURE_DOMAIN, DeviceCertificate, DeviceCertificatePayload, WorkspaceAuthority,
+    WorkspaceChangeAuthorization, WorkspaceChangeAuthorizationPayload, WorkspaceGrant,
+    WorkspaceGrantPayload, WorkspaceRole, WorkspaceWriteAuthorizationSnapshot,
     public_key_from_seed, public_key_id, sign_device_certificate, sign_json_envelope,
 };
 use automerge::{
@@ -23,7 +23,12 @@ fn extend_fixture(
     decisions: Vec<CausalAdmissionDecision>,
     input: CausalAdmissionInput,
 ) -> Result<CausalAdmissionExtension, String> {
-    evaluate_extension(base_document, decisions, input, &mut ApplicationContent(&mut |_| Ok(())))
+    evaluate_extension(
+        base_document,
+        decisions,
+        input,
+        &mut ApplicationContent(&mut |_| Ok(())),
+    )
 }
 
 fn authority(
@@ -186,7 +191,9 @@ fn a_workspace_schema_can_define_its_own_field_notes() {
     let entities = document.put_object(ROOT, "entities", ObjType::Map).unwrap();
     let genesis = document.get_heads()[0].to_string();
 
-    let source = document.put_object(&entities, "field-notes", ObjType::Map).unwrap();
+    let source = document
+        .put_object(&entities, "field-notes", ObjType::Map)
+        .unwrap();
     document.put(&source, "location", "Archive room").unwrap();
     document.commit_with(CommitOptions::default().with_message(change_metadata(
         &editor_grant,
@@ -196,11 +203,20 @@ fn a_workspace_schema_can_define_its_own_field_notes() {
     let write = document.get_heads()[0].to_string();
     let records = vec![
         change_proof(
-            &owner, &owner_device, &owner_id, &owner_certificates, &[genesis], None,
+            &owner,
+            &owner_device,
+            &owner_id,
+            &owner_certificates,
+            &[genesis],
+            None,
         ),
         change_proof(
-            &editor, &editor_device, &editor_id, &editor_certificates,
-            std::slice::from_ref(&write), Some(editor_grant),
+            &editor,
+            &editor_device,
+            &editor_id,
+            &editor_certificates,
+            std::slice::from_ref(&write),
+            Some(editor_grant),
         ),
     ];
     let input = CausalAdmissionInput {
@@ -210,7 +226,11 @@ fn a_workspace_schema_can_define_its_own_field_notes() {
         now_ms: 0,
     };
     let classify = |plan: CausalAdmissionPlan| {
-        plan.decisions.into_iter().find(|decision| decision.hash == write).unwrap().status
+        plan.decisions
+            .into_iter()
+            .find(|decision| decision.hash == write)
+            .unwrap()
+            .status
     };
     let admitted = evaluate_causal_admission_with_policy(input.clone(), |mut change| {
         if change.role == WorkspaceRole::Editor {
@@ -220,14 +240,28 @@ fn a_workspace_schema_can_define_its_own_field_notes() {
             assert_ne!(before, after);
         }
         Ok(())
-    }).unwrap();
-    assert_eq!(classify(admitted), CausalAdmissionStatus::Admitted { role: WorkspaceRole::Editor });
+    })
+    .unwrap();
+    assert_eq!(
+        classify(admitted),
+        CausalAdmissionStatus::Admitted {
+            role: WorkspaceRole::Editor
+        }
+    );
 
     let denied = evaluate_causal_admission_with_policy(input.clone(), |change| {
-        if change.role == WorkspaceRole::Editor { return Err("Field notes are locked".into()); }
+        if change.role == WorkspaceRole::Editor {
+            return Err("Field notes are locked".into());
+        }
         Ok(())
-    }).unwrap();
-    assert_eq!(classify(denied), CausalAdmissionStatus::Quarantined { reason: "Field notes are locked".into() });
+    })
+    .unwrap();
+    assert_eq!(
+        classify(denied),
+        CausalAdmissionStatus::Quarantined {
+            reason: "Field notes are locked".into()
+        }
+    );
 
     let signer = crate::history_preparation::HistoryPreparationSigner {
         person_id: input.snapshot.genesis_owner.person_id.clone(),
@@ -235,25 +269,54 @@ fn a_workspace_schema_can_define_its_own_field_notes() {
         certificates: owner_certificates,
     };
     let previous_policy = crate::history_preparation::prepare_workspace_history_with_policy(
-        input.clone(), signer.clone(), None, "field-notes@1", |_| Ok(()),
-    ).unwrap();
+        input.clone(),
+        signer.clone(),
+        None,
+        "field-notes@1",
+        |_| Ok(()),
+    )
+    .unwrap();
     let prepared = crate::history_preparation::prepare_workspace_history_with_policy(
-        input.clone(), signer.clone(), None, "field-notes@2", |_| Ok(()),
-    ).unwrap();
+        input.clone(),
+        signer.clone(),
+        None,
+        "field-notes@2",
+        |_| Ok(()),
+    )
+    .unwrap();
     assert_eq!(prepared.admission_policy(), "field-notes@2");
-    assert_ne!(prepared.admission_revision(), previous_policy.admission_revision());
-    assert_eq!(classify(prepared.admission().clone()), CausalAdmissionStatus::Admitted { role: WorkspaceRole::Editor });
-    assert!(crate::history_preparation::prepare_workspace_history_with_policy(
-        input.clone(), signer, None, "mesh-causal-admission@4", |_| Ok(()),
-    ).is_err());
+    assert_ne!(
+        prepared.admission_revision(),
+        previous_policy.admission_revision()
+    );
+    assert_eq!(
+        classify(prepared.admission().clone()),
+        CausalAdmissionStatus::Admitted {
+            role: WorkspaceRole::Editor
+        }
+    );
+    assert!(
+        crate::history_preparation::prepare_workspace_history_with_policy(
+            input.clone(),
+            signer,
+            None,
+            "mesh-causal-admission@4",
+            |_| Ok(()),
+        )
+        .is_err()
+    );
 
     let mut unsigned = input;
     unsigned.records.pop();
     let denied = evaluate_causal_admission_with_policy(unsigned, |change| {
         assert_ne!(change.role, WorkspaceRole::Editor);
         Ok(())
-    }).unwrap();
-    assert!(matches!(classify(denied), CausalAdmissionStatus::Quarantined { .. }));
+    })
+    .unwrap();
+    assert!(matches!(
+        classify(denied),
+        CausalAdmissionStatus::Quarantined { .. }
+    ));
 }
 
 #[test]
@@ -267,9 +330,22 @@ fn a_workspace_schema_receives_verified_visitor_identity_for_its_policy() {
     document.put(ROOT, "reviewed", true).unwrap();
     let write = document.get_heads()[0].to_string();
     let records = vec![
-        change_proof(&owner, &owner_device, &owner_id, &owner_certificates, &[genesis], None),
-        change_proof(&visitor, &visitor_device, &visitor_id, &visitor_certificates,
-            std::slice::from_ref(&write), Some(visitor_grant(&owner, &owner_seed, &visitor))),
+        change_proof(
+            &owner,
+            &owner_device,
+            &owner_id,
+            &owner_certificates,
+            &[genesis],
+            None,
+        ),
+        change_proof(
+            &visitor,
+            &visitor_device,
+            &visitor_id,
+            &visitor_certificates,
+            std::slice::from_ref(&write),
+            Some(visitor_grant(&owner, &owner_seed, &visitor)),
+        ),
     ];
     let input = CausalAdmissionInput {
         records,
@@ -285,10 +361,14 @@ fn a_workspace_schema_receives_verified_visitor_identity_for_its_policy() {
             visited.push(change.change().hash().to_string());
         }
         Ok(())
-    }).unwrap();
+    })
+    .unwrap();
     assert_eq!(visited, [write]);
     assert!(admitted.decisions.iter().any(|decision| {
-        decision.status == CausalAdmissionStatus::Admitted { role: WorkspaceRole::Visitor }
+        decision.status
+            == CausalAdmissionStatus::Admitted {
+                role: WorkspaceRole::Visitor,
+            }
     }));
 }
 
@@ -339,12 +419,15 @@ fn consecutive_changes_reuse_identical_causal_frontier() {
     doc.put(ROOT, "label", "review").unwrap();
     doc.commit();
     doc.put(ROOT, "label", "ready").unwrap();
-    let mut nodes = doc.get_changes(&basis).into_iter().map(|change| ChangeNode {
-        hash: change.hash().to_string(),
-        dependencies: change.deps().iter().map(ToString::to_string).collect(),
-        authority: None,
-        change,
-    });
+    let mut nodes = doc
+        .get_changes(&basis)
+        .into_iter()
+        .map(|change| ChangeNode {
+            hash: change.hash().to_string(),
+            dependencies: change.deps().iter().map(ToString::to_string).collect(),
+            authority: None,
+            change,
+        });
     let first = nodes.next().unwrap();
     let second = nodes.next().unwrap();
     CAUSAL_ROOT_READS.with(|reads| reads.set(0));
@@ -870,4 +953,186 @@ fn admitted_order_handles_twenty_thousand_change_chain() {
     assert_eq!(ordered.first().map(String::as_str), Some("hash-00000"));
     assert_eq!(ordered.last().map(String::as_str), Some("hash-19999"));
     assert_eq!(ordered.len(), nodes.len());
+}
+
+#[test]
+fn app_authority_admits_owner_editor_and_scoped_writes_and_projects_only_admitted_state() {
+    use crate::AppAuthority;
+    use automerge::{ActorId, Change, hydrate::Value};
+
+    struct Notes;
+    impl AdmissionContent for Notes {
+        fn rejection(
+            &mut self,
+            mut change: CausalContentChange<'_>,
+        ) -> Result<Option<String>, String> {
+            if change.role != WorkspaceRole::Automation {
+                return Ok(None);
+            }
+            let (before, after) = change.roots()?;
+            let (Value::Map(before), Value::Map(after)) = (before.as_ref(), after.as_ref()) else {
+                return Err("Expected map root".into());
+            };
+            Ok((before.get("title") != after.get("title"))
+                .then(|| "Automation may only edit notes".into()))
+        }
+    }
+
+    impl AppAuthority for Notes {
+        type Command = (&'static str, &'static str);
+        type State = (String, String);
+        type PublicProjection = ();
+        type Error = String;
+
+        fn policy_id(&self) -> &'static str {
+            "notes@1"
+        }
+
+        fn validate_and_encode_command(
+            &self,
+            admitted: &[u8],
+            actor: &ActorId,
+            (key, value): &Self::Command,
+            options: CommitOptions,
+        ) -> Result<Change, String> {
+            if !matches!(*key, "title" | "notes") || value.is_empty() {
+                return Err("Invalid note command".into());
+            }
+            let mut doc = AutoCommit::load(admitted).map_err(|error| error.to_string())?;
+            doc.set_actor(actor.clone());
+            doc.put(ROOT, *key, *value)
+                .map_err(|error| error.to_string())?;
+            doc.commit_with(options);
+            doc.get_last_local_change()
+                .ok_or("Missing note change".into())
+        }
+
+        fn admission_content(&mut self) -> &mut dyn AdmissionContent {
+            self
+        }
+
+        fn project_state(&self, admitted: &[u8]) -> Result<Self::State, String> {
+            let doc = AutoCommit::load(admitted).map_err(|error| error.to_string())?;
+            let field = |key| {
+                doc.get(ROOT, key)
+                    .unwrap()
+                    .unwrap()
+                    .0
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            };
+            Ok((field("title"), field("notes")))
+        }
+    }
+
+    let owner_seed = [81; 32];
+    let (owner, owner_device, owner_id, owner_certs) = authority(owner_seed, [82; 32]);
+    let (editor, editor_device, editor_id, editor_certs) = authority([83; 32], [84; 32]);
+    let (bot, bot_device, bot_id, bot_certs) = authority([85; 32], [86; 32]);
+    let edit_grant = grant(&owner, &owner_seed, &editor, 1);
+    let payload: WorkspaceGrantPayload = serde_json::from_value(serde_json::json!({
+        "kind": "workspace-grant", "version": 1, "grantId": "notes-bot", "workspaceId": "workspace",
+        "personId": bot.person_id, "role": "automation", "accessEpoch": 1,
+        "automation": { "membership": { "version": 1, "definitionId": "notes-bot" } }
+    }))
+    .unwrap();
+    let signed = sign_json_envelope(
+        &owner_device,
+        serde_json::to_value(&payload).unwrap(),
+        &owner_id,
+        DEFAULT_SIGNATURE_DOMAIN,
+    )
+    .unwrap();
+    let bot_grant = WorkspaceGrant {
+        payload,
+        signer_key_id: signed.signer_key_id,
+        signature: signed.signature,
+    };
+
+    let mut notes = Notes;
+    let mut doc = AutoCommit::new();
+    let mut append = |key, value, actor, options| {
+        let bytes = doc.save();
+        let change = notes
+            .validate_and_encode_command(&bytes, &ActorId::from(actor), &(key, value), options)
+            .unwrap();
+        let hash = change.hash().to_string();
+        doc.apply_changes([change]).unwrap();
+        hash
+    };
+    let genesis = append("title", "Lab", [1], CommitOptions::default());
+    let edit = append(
+        "notes",
+        "Editor notes",
+        [2],
+        CommitOptions::default().with_message(change_metadata(
+            &edit_grant,
+            &editor.person_id,
+            &editor_id,
+        )),
+    );
+    let bot_meta = || {
+        CommitOptions::default().with_message(change_metadata(&bot_grant, &bot.person_id, &bot_id))
+    };
+    let allowed = append("notes", "Bot notes", [3], bot_meta());
+    let denied = append("title", "Changed by bot", [3], bot_meta());
+    let records = vec![
+        change_proof(
+            &owner,
+            &owner_device,
+            &owner_id,
+            &owner_certs,
+            &[genesis],
+            None,
+        ),
+        change_proof(
+            &editor,
+            &editor_device,
+            &editor_id,
+            &editor_certs,
+            &[edit],
+            Some(edit_grant),
+        ),
+        change_proof(
+            &bot,
+            &bot_device,
+            &bot_id,
+            &bot_certs,
+            &[allowed, denied.clone()],
+            Some(bot_grant),
+        ),
+    ];
+    let input = CausalAdmissionInput {
+        records,
+        snapshot: snapshot(owner, doc.save()),
+        pending_change_bytes: vec![],
+        now_ms: 0,
+    };
+    let plan = evaluate_causal_history(input, notes.admission_content()).unwrap();
+    for role in [
+        WorkspaceRole::Owner,
+        WorkspaceRole::Editor,
+        WorkspaceRole::Automation,
+    ] {
+        assert!(
+            plan.decisions
+                .iter()
+                .any(|decision| decision.status == CausalAdmissionStatus::Admitted { role })
+        );
+    }
+    assert!(plan.decisions.iter().any(|decision| decision.hash == denied
+        && decision.status
+            == CausalAdmissionStatus::Quarantined {
+                reason: "Automation may only edit notes".into()
+            }));
+    assert_eq!(notes.policy_versions().current, "notes@1");
+    assert_eq!(
+        notes.project_state(&plan.authorized_document).unwrap(),
+        ("Lab".into(), "Bot notes".into())
+    );
+    assert_eq!(
+        notes.public_projection(&plan.authorized_document).unwrap(),
+        None
+    );
 }

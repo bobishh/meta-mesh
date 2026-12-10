@@ -65,7 +65,8 @@ impl AutomationGrantScope {
             (None, None, Some(_)) => {}
             (Some(service), None, None) if service.valid() => {}
             (None, Some(membership), None)
-                if membership.version == 1 && valid_automation_definition_id(&membership.definition_id) => {}
+                if membership.version == 1
+                    && valid_automation_definition_id(&membership.definition_id) => {}
             _ => return Err("Invalid automation grant lifetime".to_string()),
         }
         Ok(())
@@ -84,7 +85,9 @@ impl AutomationServiceBinding {
 
 fn valid_automation_definition_id(value: &str) -> bool {
     (1..=128).contains(&value.len())
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +115,8 @@ impl<Scope> ScopedWorkspaceGrantPayload<Scope> {
 }
 
 pub type WorkspaceGrantPayload = ScopedWorkspaceGrantPayload<AutomationGrantScope>;
-pub type WorkspaceGrant<Scope = AutomationGrantScope> = SignedEnvelope<ScopedWorkspaceGrantPayload<Scope>>;
+pub type WorkspaceGrant<Scope = AutomationGrantScope> =
+    SignedEnvelope<ScopedWorkspaceGrantPayload<Scope>>;
 
 pub const AUTOMATION_SERVICE_CREDENTIAL_DOMAIN: &str = "MESH-AUTOMATION-SERVICE/1";
 const AUTOMATION_CREDENTIAL_MAX_LIFETIME_MS: u64 = 5 * 60 * 1000;
@@ -233,7 +237,10 @@ pub struct WorkspaceWriteAuthorizationSnapshot {
     pub genesis_owner: WorkspaceAuthority,
     pub genesis_epoch: u64,
     pub expected_current_owner: WorkspaceAuthority,
-    #[cfg_attr(target_family = "wasm", serde(deserialize_with = "deserialize_document_bytes"))]
+    #[cfg_attr(
+        target_family = "wasm",
+        serde(deserialize_with = "deserialize_document_bytes")
+    )]
     pub document: Vec<u8>,
     #[serde(default)]
     pub ownership_transfers: Vec<crate::WorkspaceOwnershipTransfer>,
@@ -264,7 +271,10 @@ fn deserialize_document_bytes<'de, D: serde::Deserializer<'de>>(
             Ok(bytes)
         }
 
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, sequence: A) -> Result<Self::Value, A::Error> {
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            sequence: A,
+        ) -> Result<Self::Value, A::Error> {
             Vec::deserialize(serde::de::value::SeqAccessDeserializer::new(sequence))
         }
     }
@@ -588,11 +598,19 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
         grant: &WorkspaceGrant,
     ) -> Result<(WorkspaceRole, Option<u64>), String> {
         let payload = &incoming.signed.payload;
-        let scope = grant.payload.automation.as_ref().ok_or("Missing automation scope")?;
+        let scope = grant
+            .payload
+            .automation
+            .as_ref()
+            .ok_or("Missing automation scope")?;
         let evidence = match (&scope.service, &incoming.automation_operation) {
             (Some(_), Some(evidence)) => Some(evidence),
-            (Some(_), None) => return Err("Standing automation change requires issuer evidence".into()),
-            (None, Some(_)) => return Err("Operation attestation requires standing service approval".into()),
+            (Some(_), None) => {
+                return Err("Standing automation change requires issuer evidence".into());
+            }
+            (None, Some(_)) => {
+                return Err("Operation attestation requires standing service approval".into());
+            }
             (None, None) => None,
         };
         if grant.payload.workspace_id != self.workspace_id
@@ -622,10 +640,22 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
             };
             let allowed = match evidence {
                 Some(evidence) => verify_automation_operation_evidence(
-                    grant, evidence, &operation, &payload.device_id, &owner, &authority.certificates,
-                ).is_ok(),
-                None => verify_workspace_grant(grant, &self.workspace_id, &payload.person_id, &owner,
-                    &authority.certificates).is_ok_and(|role| role == WorkspaceRole::Automation),
+                    grant,
+                    evidence,
+                    &operation,
+                    &payload.device_id,
+                    &owner,
+                    &authority.certificates,
+                )
+                .is_ok(),
+                None => verify_workspace_grant(
+                    grant,
+                    &self.workspace_id,
+                    &payload.person_id,
+                    &owner,
+                    &authority.certificates,
+                )
+                .is_ok_and(|role| role == WorkspaceRole::Automation),
             };
             if allowed {
                 return Ok((
@@ -638,7 +668,8 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
             "Standing automation change issuer evidence is invalid"
         } else {
             "Standing automation change is outside its owner authority"
-        }.to_string())
+        }
+        .to_string())
     }
 
     fn role_for(
@@ -891,41 +922,76 @@ fn project_authority_boundaries(
     records: &[IncomingWorkspaceChangeAuthorization],
     needed: &HashSet<&String>,
 ) -> DocumentGraph {
-    let owners = raw.ownership_transfers.iter().map(|record| &record.payload.workspace_heads)
-        .chain(raw.succession_claims.iter().map(|record| &record.payload.workspace_heads));
-    let access = raw.revocations.iter().map(|record| &record.payload.workspace_heads)
-        .chain(raw.device_revocations.iter().map(|value| &value.record.payload.workspace_heads))
-        .chain(raw.departures.iter().map(|value| &value.record.payload.workspace_heads));
+    let owners = raw
+        .ownership_transfers
+        .iter()
+        .map(|record| &record.payload.workspace_heads)
+        .chain(
+            raw.succession_claims
+                .iter()
+                .map(|record| &record.payload.workspace_heads),
+        );
+    let access = raw
+        .revocations
+        .iter()
+        .map(|record| &record.payload.workspace_heads)
+        .chain(
+            raw.device_revocations
+                .iter()
+                .map(|value| &value.record.payload.workspace_heads),
+        )
+        .chain(
+            raw.departures
+                .iter()
+                .map(|value| &value.record.payload.workspace_heads),
+        );
     let mut graph = DocumentGraph::new();
     let no_historical_queries = HashSet::new();
-    for head in access.filter(|heads| heads.len() <= crate::authority::MAX_WORKSPACE_HEADS)
-        .flatten().collect::<HashSet<_>>()
+    for head in access
+        .filter(|heads| heads.len() <= crate::authority::MAX_WORKSPACE_HEADS)
+        .flatten()
+        .collect::<HashSet<_>>()
     {
         project_signed_head(document, head, suffix, &no_historical_queries, &mut graph);
     }
     if raw.ownership_transfers.is_empty() && raw.succession_claims.is_empty() {
         return graph;
     }
-    let prior_owner_controls = raw.revocations.iter()
+    let prior_owner_controls = raw
+        .revocations
+        .iter()
         .filter(|record| record.payload.owner_person_id != raw.expected_current_owner.person_id)
         .map(|record| &record.payload.workspace_heads)
-        .chain(raw.device_revocations.iter()
-            .filter(|value| value.signer.person_id != raw.expected_current_owner.person_id)
-            .map(|value| &value.record.payload.workspace_heads))
+        .chain(
+            raw.device_revocations
+                .iter()
+                .filter(|value| value.signer.person_id != raw.expected_current_owner.person_id)
+                .map(|value| &value.record.payload.workspace_heads),
+        )
         .filter(|heads| heads.len() <= crate::authority::MAX_WORKSPACE_HEADS)
         .flatten();
-    let attested_hashes = records.iter().filter(|record| {
-        let hashes = &record.signed.payload.hashes;
-        hashes.len() <= MAX_WORKSPACE_CHANGE_AUTHORIZATION_HASHES && hashes.iter().any(|hash| needed.contains(hash))
-            && record.grant.as_ref().and_then(|grant| grant.payload.automation.as_ref())
-                .is_some_and(|scope| scope.service.is_some() || scope.membership.is_some())
-    }).flat_map(|record| &record.signed.payload.hashes);
-    let historical_queries = prior_owner_controls.chain(attested_hashes)
+    let attested_hashes = records
+        .iter()
+        .filter(|record| {
+            let hashes = &record.signed.payload.hashes;
+            hashes.len() <= MAX_WORKSPACE_CHANGE_AUTHORIZATION_HASHES
+                && hashes.iter().any(|hash| needed.contains(hash))
+                && record
+                    .grant
+                    .as_ref()
+                    .and_then(|grant| grant.payload.automation.as_ref())
+                    .is_some_and(|scope| scope.service.is_some() || scope.membership.is_some())
+        })
+        .flat_map(|record| &record.signed.payload.hashes);
+    let historical_queries = prior_owner_controls
+        .chain(attested_hashes)
         .filter_map(|hash| hash.parse::<ChangeHash>().ok())
         .filter(|hash| !suffix.contains(hash) && document.get_change_meta_by_hash(hash).is_some())
         .collect();
-    for head in owners.filter(|heads| heads.len() <= crate::authority::MAX_WORKSPACE_HEADS)
-        .flatten().collect::<HashSet<_>>()
+    for head in owners
+        .filter(|heads| heads.len() <= crate::authority::MAX_WORKSPACE_HEADS)
+        .flatten()
+        .collect::<HashSet<_>>()
     {
         project_signed_head(document, head, suffix, &historical_queries, &mut graph);
     }
@@ -939,13 +1005,18 @@ fn project_signed_head(
     historical_queries: &HashSet<ChangeHash>,
     graph: &mut DocumentGraph,
 ) {
-    let Ok(head) = signed_head.parse::<ChangeHash>() else { return };
+    let Ok(head) = signed_head.parse::<ChangeHash>() else {
+        return;
+    };
     if signed_head != head.to_string() {
         return;
     }
-    let Some(metadata) = document.get_change_meta_by_hash(&head) else { return };
+    let Some(metadata) = document.get_change_meta_by_hash(&head) else {
+        return;
+    };
     let head_in_suffix = suffix.contains(&head);
-    let mut remaining_historical = historical_queries.len() - usize::from(historical_queries.contains(&head));
+    let mut remaining_historical =
+        historical_queries.len() - usize::from(historical_queries.contains(&head));
     let mut reachable = Vec::new();
     if head_in_suffix || remaining_historical > 0 {
         let mut pending = metadata.deps;
@@ -969,7 +1040,6 @@ fn project_signed_head(
     }
     graph.insert(signed_head.into(), reachable);
 }
-
 
 fn verified_ownership_chain_with_graph(
     raw: &WorkspaceWriteAuthorizationSnapshot,
@@ -1097,8 +1167,15 @@ fn document_hashes(
 fn document_graph(document: &mut automerge::AutoCommit) -> DocumentGraph {
     #[cfg(test)]
     DOCUMENT_GRAPH_WALKS.with(|walks| walks.set(walks.get() + 1));
-    document.get_changes_meta(&[]).into_iter()
-        .map(|change| (change.hash.to_string(), change.deps.iter().map(ToString::to_string).collect()))
+    document
+        .get_changes_meta(&[])
+        .into_iter()
+        .map(|change| {
+            (
+                change.hash.to_string(),
+                change.deps.iter().map(ToString::to_string).collect(),
+            )
+        })
         .collect()
 }
 
@@ -1326,13 +1403,21 @@ fn verify_issued_automation_credential(
             .is_some_and(|scope| scope.membership.is_some())
     {
         if verify_workspace_grant(
-            grant, binding.workspace_id, binding.person_id, owner, owner_certificates,
+            grant,
+            binding.workspace_id,
+            binding.person_id,
+            owner,
+            owner_certificates,
         )? != WorkspaceRole::Automation
         {
             return Err("Scoped automation membership is required".into());
         }
     } else if verify_automation_service_approval(
-        grant, binding.workspace_id, binding.person_id, owner, owner_certificates,
+        grant,
+        binding.workspace_id,
+        binding.person_id,
+        owner,
+        owner_certificates,
     )?
     .issuer_key_id
         != issuer_key_id
@@ -1481,12 +1566,20 @@ mod tests {
         let full = document_graph(&mut document);
         let mut projected = DocumentGraph::new();
         for boundary in [genesis, base, concurrent, next] {
-            project_signed_head(&mut document, &boundary.to_string(),
-                &suffix, &historical_queries, &mut projected);
+            project_signed_head(
+                &mut document,
+                &boundary.to_string(),
+                &suffix,
+                &historical_queries,
+                &mut projected,
+            );
         }
         for boundary in [genesis, base, concurrent, next] {
             let heads = [boundary.to_string()];
-            assert_eq!(ancestry(&heads, &projected).unwrap(), ancestry(&heads, &full).unwrap());
+            assert_eq!(
+                ancestry(&heads, &projected).unwrap(),
+                ancestry(&heads, &full).unwrap()
+            );
         }
     }
 
@@ -1932,14 +2025,19 @@ mod tests {
                 "fieldIds": ["source"],
                 "membership": {"version": 1, "definitionId": "job-intake"},
             },
-        })).unwrap();
+        }))
+        .unwrap();
         let mut document = automerge::AutoCommit::new();
         document.put(automerge::ROOT, "before", "value").unwrap();
         let before = document.get_heads()[0].to_string();
         document.put(automerge::ROOT, "after", "value").unwrap();
         let after = document.get_heads()[0].to_string();
         let mut incoming = change_authorization(
-            &executor, &device_seed, &device_id, certificates, vec![&before, &after],
+            &executor,
+            &device_seed,
+            &device_id,
+            certificates,
+            vec![&before, &after],
         );
         incoming.grant = Some(signed_grant(&[32; 32], &owner_device_id, &payload));
         let mut context = snapshot(owner.clone());
@@ -1947,13 +2045,24 @@ mod tests {
         let hashes = [before.clone(), after];
         let year_later = 365 * 24 * 60 * 60 * 1000;
         assert_eq!(
-            admit_workspace_change_authorization(&incoming, &context, &hashes, year_later).unwrap().len(),
+            admit_workspace_change_authorization(&incoming, &context, &hashes, year_later)
+                .unwrap()
+                .len(),
             2,
         );
-        context.revocations.push(revocation(&owner, &[31; 32], &executor.person_id, vec![before.clone()], 2));
+        context.revocations.push(revocation(
+            &owner,
+            &[31; 32],
+            &executor.person_id,
+            vec![before.clone()],
+            2,
+        ));
         assert_eq!(
             admit_workspace_change_authorization(&incoming, &context, &hashes, year_later).unwrap(),
-            vec![AuthorizedWorkspaceChange { hash: before, role: WorkspaceRole::Automation }],
+            vec![AuthorizedWorkspaceChange {
+                hash: before,
+                role: WorkspaceRole::Automation
+            }],
         );
     }
 
@@ -2681,21 +2790,51 @@ mod tests {
                 Err("Inventory action is not allowed".into())
             }
         };
-        assert!(verify_scoped_workspace_grant(
-            &grant, "inventory", "inventory-participant", &owner, &certificates, evaluate,
-        ).is_ok());
-        assert!(verify_scoped_workspace_grant(
-            &grant, "inventory", "inventory-participant", &owner, &certificates,
-            |_| Err("Inventory policy rejected a write scope".into()),
-        ).is_err());
-        assert!(verify_scoped_workspace_grant(
-            &grant, "other-workspace", "inventory-participant", &owner, &certificates, evaluate,
-        ).is_err());
+        assert!(
+            verify_scoped_workspace_grant(
+                &grant,
+                "inventory",
+                "inventory-participant",
+                &owner,
+                &certificates,
+                evaluate,
+            )
+            .is_ok()
+        );
+        assert!(
+            verify_scoped_workspace_grant(
+                &grant,
+                "inventory",
+                "inventory-participant",
+                &owner,
+                &certificates,
+                |_| Err("Inventory policy rejected a write scope".into()),
+            )
+            .is_err()
+        );
+        assert!(
+            verify_scoped_workspace_grant(
+                &grant,
+                "other-workspace",
+                "inventory-participant",
+                &owner,
+                &certificates,
+                evaluate,
+            )
+            .is_err()
+        );
         grant.payload.automation.as_mut().unwrap().action = "delete-stock".into();
-        assert!(verify_scoped_workspace_grant(
-            &grant, "inventory", "inventory-participant", &owner, &certificates,
-            |_| panic!("Only signed scope data may reach the application policy"),
-        ).is_err());
+        assert!(
+            verify_scoped_workspace_grant(
+                &grant,
+                "inventory",
+                "inventory-participant",
+                &owner,
+                &certificates,
+                |_| panic!("Only signed scope data may reach the application policy"),
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -2723,15 +2862,29 @@ mod tests {
             serde_json::from_value(wire.clone()).expect("application claims must deserialize");
         assert_eq!(serde_json::to_value(&grant).unwrap(), wire);
         assert_eq!(
-            verify_workspace_grant(&grant, "inventory", "inventory-participant", &owner, &certificates).unwrap(),
+            verify_workspace_grant(
+                &grant,
+                "inventory",
+                "inventory-participant",
+                &owner,
+                &certificates
+            )
+            .unwrap(),
             WorkspaceRole::Automation,
         );
         let mut tampered = wire;
         tampered["payload"]["automation"]["action"] = serde_json::json!("delete-stock");
         let tampered: WorkspaceGrant = serde_json::from_value(tampered).unwrap();
-        assert!(verify_workspace_grant(
-            &tampered, "inventory", "inventory-participant", &owner, &certificates,
-        ).is_err());
+        assert!(
+            verify_workspace_grant(
+                &tampered,
+                "inventory",
+                "inventory-participant",
+                &owner,
+                &certificates,
+            )
+            .is_err()
+        );
     }
 
     #[test]

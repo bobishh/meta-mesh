@@ -1,3 +1,7 @@
+pub mod blobs;
+pub mod rusty_workspace;
+pub mod workspace;
+pub use blobs::DiskBlobStore;
 pub mod node;
 pub mod scope;
 pub mod scope_admission;

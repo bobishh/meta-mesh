@@ -79,9 +79,12 @@ mod tests {
         let allowed = vec!["board".into()];
         let entries = br#"[{"id":"board","bytes":"AA","historyBaseline":{"version":1,"signedJson":"owner-attestation"}}]"#;
         let decoded = decode_workspace_set(entries, &allowed).unwrap();
-        assert_eq!(decoded[0].history_baseline, Some(serde_json::json!({
-            "version": 1, "signedJson": "owner-attestation"
-        })));
+        assert_eq!(
+            decoded[0].history_baseline,
+            Some(serde_json::json!({
+                "version": 1, "signedJson": "owner-attestation"
+            }))
+        );
 
         let legacy = decode_workspace_set(br#"[{"id":"board","bytes":"AA"}]"#, &allowed).unwrap();
         assert_eq!(legacy[0].history_baseline, None);

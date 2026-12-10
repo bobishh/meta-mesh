@@ -1,5 +1,7 @@
+import { blake3 } from "@noble/hashes/blake3.js"
+import { bytesToHex } from "@noble/hashes/utils.js"
 import type { MeshStore } from "../../mesh-browser-store/src/index"
-import { BLOB_CHUNK_BYTES, MAX_BLOB_BYTES, validateBlobDescriptor, type BlobDescriptor } from "./descriptor"
+import { BLOB_CHUNK_BYTES, chunkPlaintextLen, computeBlobChunkPlan, validateBlobDescriptor, type BlobDescriptor } from "./descriptor"
 import { chunkBlobSource, createBlobStreamVerifier, type BlobByteSource } from "./stream"
 
 export type BlobStreamWriteOptions = { ensureCurrent?: () => void }
@@ -14,7 +16,7 @@ function readManifest(value: unknown, blobId: string): Manifest {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.keys(parsed).length !== 6) throw new Error("Invalid stored blob manifest")
   const manifest = parsed as Manifest
   if (manifest.kind !== "mesh-blob-stream" || manifest.version !== 1 || manifest.blobId !== blobId ||
-    !Number.isSafeInteger(manifest.size) || manifest.size < 1 || manifest.size > MAX_BLOB_BYTES ||
+    !Number.isSafeInteger(manifest.size) || manifest.size < 1 ||
     manifest.chunks !== Math.ceil(manifest.size / BLOB_CHUNK_BYTES) ||
     typeof manifest.transferId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(manifest.transferId)) throw new Error("Invalid stored blob manifest")
   return { ...manifest }
@@ -40,6 +42,8 @@ export async function putBlobStream(store: MeshStore, name: string, descriptorIn
       const partKey = chunkKey(manifest, manifest.chunks)
       staged.push(partKey)
       await store.put(name, partKey, part)
+      staged.push(partKey + ":digest")
+      await store.put(name, partKey + ":digest", bytesToHex(blake3(part)))
       ensureCurrent()
       manifest.chunks++
     }
@@ -98,10 +102,41 @@ export async function collectStoredBlob(store: MeshStore, name: string, blobId: 
   const raw = await store.get(name, manifestKey(blobId))
   if (raw === undefined) return undefined
   const manifest = readManifest(raw, blobId)
-  const descriptor: BlobDescriptor = { kind: "blob", version: 1, blobId, size: manifest.size, name: "blob", mediaType: "application/octet-stream" }
+  const descriptor: BlobDescriptor = { blobId, size: manifest.size, name: "blob", mediaType: "application/octet-stream" }
   const source = await readBlobStream(store, name, descriptor)
   const output = new Uint8Array(manifest.size)
   let offset = 0
   for await (const part of source!) { output.set(part, offset); offset += part.length }
   return output
+}
+
+
+export async function readBlobRange(store: MeshStore, name: string, descriptor: BlobDescriptor,
+  offset: number, length: number): Promise<BlobByteSource | undefined> {
+  const plan = computeBlobChunkPlan(descriptor.size, offset, length)
+  const raw = await store.get(name, manifestKey(descriptor.blobId))
+  if (raw === undefined) {
+    const bytes = await store.get<Uint8Array>(name, descriptor.blobId)
+    if (bytes === undefined) return undefined
+    if (bytes.length !== descriptor.size || `blake3:${bytesToHex(blake3(bytes))}` !== descriptor.blobId) {
+      throw new Error("Stored blob content does not match descriptor")
+    }
+    return (async function* () {
+      for (let start = offset; start < plan.end; start += BLOB_CHUNK_BYTES) {
+        yield bytes.slice(start, Math.min(start + BLOB_CHUNK_BYTES, plan.end))
+      }
+    })()
+  }
+  const manifest = readManifest(raw, descriptor.blobId)
+  if (manifest.size !== descriptor.size) throw new Error("Stored blob size mismatch")
+  return (async function* () {
+    for (let index = plan.firstChunk; index < plan.endChunk; index++) {
+      const key = chunkKey(manifest, index)
+      const [bytes, digest] = await Promise.all([store.get<Uint8Array>(name, key), store.get<string>(name, key + ":digest")])
+      if (!(bytes instanceof Uint8Array) || bytes.length !== chunkPlaintextLen(descriptor.size, index) ||
+        bytesToHex(blake3(bytes)) !== digest) throw new Error("Stored blob chunk digest mismatch")
+      const start = index * BLOB_CHUNK_BYTES
+      yield bytes.subarray(Math.max(0, offset - start), Math.min(bytes.length, plan.end - start))
+    }
+  })()
 }

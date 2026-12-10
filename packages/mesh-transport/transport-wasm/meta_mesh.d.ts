@@ -55,6 +55,7 @@ export class BrowserStream {
     readPairingFrameAdmitted(maximum_bytes: number, admit: Function): Promise<Uint8Array>;
     readPairingOrRawPrefix(raw_prefix: Uint8Array, maximum_raw_bytes?: number | null): Promise<Uint8Array>;
     readPairingOrRawPrefixAdmitted(raw_prefix: Uint8Array, maximum_raw_bytes: number, maximum_frame_bytes: number, admit: Function): Promise<Uint8Array>;
+    readSome(maximum_bytes: number): Promise<Uint8Array>;
     reset(): Promise<void>;
     send(bytes: Uint8Array): Promise<void>;
 }
@@ -116,7 +117,8 @@ export class WasmAutomergeSyncEngine {
 export class WasmBlobEngine {
     free(): void;
     [Symbol.dispose](): void;
-    createBlob(data: Uint8Array, name: string, media_type: string, node_endpoint?: string | null): any;
+    createBlob(data: Uint8Array, name: string, media_type: string): any;
+    createTicket(hash: string, endpoint: string): string;
     getBlob(hash: string): Uint8Array | undefined;
     hasBlob(hash: string): boolean;
     constructor();
@@ -436,6 +438,7 @@ export interface InitOutput {
     readonly browserstream_readPairingFrameAdmitted: (a: number, b: number, c: any) => any;
     readonly browserstream_readPairingOrRawPrefix: (a: number, b: number, c: number, d: number) => any;
     readonly browserstream_readPairingOrRawPrefixAdmitted: (a: number, b: number, c: number, d: number, e: number, f: any) => any;
+    readonly browserstream_readSome: (a: number, b: number) => any;
     readonly browserstream_reset: (a: number) => any;
     readonly browserstream_send: (a: number, b: number, c: number) => any;
     readonly mesh_version: () => [number, number];
@@ -457,7 +460,8 @@ export interface InitOutput {
     readonly wasmautomergesyncengine_receive: (a: number, b: number, c: number, d: any, e: number, f: any) => [number, number, number];
     readonly wasmautomergesyncengine_reset: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly wasmautomergesyncengine_saveDocument: (a: number, b: number, c: number) => [number, number, number, number];
-    readonly wasmblobengine_createBlob: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
+    readonly wasmblobengine_createBlob: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly wasmblobengine_createTicket: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly wasmblobengine_getBlob: (a: number, b: number, c: number) => [number, number, number, number];
     readonly wasmblobengine_hasBlob: (a: number, b: number, c: number) => number;
     readonly wasmblobengine_new: () => number;

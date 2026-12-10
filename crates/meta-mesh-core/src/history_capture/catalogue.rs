@@ -7,8 +7,8 @@ use crate::{
     history_archive::{HistoryArchiveIndexRoot, HistoryArchiveTreeContext},
 };
 use automerge::{AutoCommit, Change, PatchAction, Prop, ROOT, ReadDoc};
-use serde::{Deserialize, Serialize};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::collections::{BTreeMap, HashMap};
@@ -67,7 +67,9 @@ pub struct HistoryCapturedChangeMetadata {
     #[serde(default, skip_serializing_if = "is_false")]
     pub imported: bool,
 }
-fn is_false(value: &bool) -> bool { !*value }
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -89,16 +91,40 @@ pub fn history_entity_index_id(entity_id: &str) -> Result<String, String> {
 pub(super) fn change_metadata(change: &Change) -> Option<HistoryCapturedChangeMetadata> {
     let message = change.message()?;
     let metadata: serde_json::Value = serde_json::from_str(message).ok()?;
-    if metadata.get("version")?.as_u64()? != 1 { return None; }
+    if metadata.get("version")?.as_u64()? != 1 {
+        return None;
+    }
     let action = metadata.get("action")?.as_str()?;
     let entities = metadata.get("entityIds")?.as_array()?;
-    if action.len() > 2048 || entities.len() > 16_384 { return None; }
-    let entity_ids = entities.iter().map(|id| id.as_str().filter(|id| history_entity_index_id(id).is_ok()).map(str::to_owned))
-        .collect::<Option<BTreeSet<_>>>()?.into_iter().collect::<Vec<_>>();
-    Some(HistoryCapturedChangeMetadata { time: change.timestamp(), actor: change.actor_id().to_hex_string(), action: action.into(), entity_ids,
-        person_id: metadata.get("personId").and_then(|value| value.as_str()).map(str::to_owned),
-        device_id: metadata.get("deviceId").and_then(|value| value.as_str()).map(str::to_owned),
-        message: (message.len() <= 16 * 1024).then(|| message.to_owned()), imported: false, })
+    if action.len() > 2048 || entities.len() > 16_384 {
+        return None;
+    }
+    let entity_ids = entities
+        .iter()
+        .map(|id| {
+            id.as_str()
+                .filter(|id| history_entity_index_id(id).is_ok())
+                .map(str::to_owned)
+        })
+        .collect::<Option<BTreeSet<_>>>()?
+        .into_iter()
+        .collect::<Vec<_>>();
+    Some(HistoryCapturedChangeMetadata {
+        time: change.timestamp(),
+        actor: change.actor_id().to_hex_string(),
+        action: action.into(),
+        entity_ids,
+        person_id: metadata
+            .get("personId")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        device_id: metadata
+            .get("deviceId")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        message: (message.len() <= 16 * 1024).then(|| message.to_owned()),
+        imported: false,
+    })
 }
 
 fn may_touch_legacy_entities(raw: &AutoCommit, change: &Change, field: &str) -> bool {
@@ -107,33 +133,60 @@ fn may_touch_legacy_entities(raw: &AutoCommit, change: &Change, field: &str) -> 
     if change.len() > 32_768 {
         return true;
     }
-    change.decode().operations.iter().any(|operation| match &operation.obj {
-        ObjectId::Root => !matches!(&operation.key, Key::Map(key) if key != field),
-        ObjectId::Id(id) => {
-            let Ok(object) = raw.import_obj(&format!("{}@{}", id.counter(), id.actor())) else {
-                return true;
-            };
-            // An object's creation path stays fixed, including for overwritten
-            // or deleted values. Visibility is only needed for a real entity diff.
-            raw.parents(&object).ok().and_then(Iterator::last).is_none_or(|parent| {
-                parent.obj != ROOT || !matches!(parent.prop, Prop::Map(key) if key != field)
-            })
-        }
-    })
+    change
+        .decode()
+        .operations
+        .iter()
+        .any(|operation| match &operation.obj {
+            ObjectId::Root => !matches!(&operation.key, Key::Map(key) if key != field),
+            ObjectId::Id(id) => {
+                let Ok(object) = raw.import_obj(&format!("{}@{}", id.counter(), id.actor())) else {
+                    return true;
+                };
+                // An object's creation path stays fixed, including for overwritten
+                // or deleted values. Visibility is only needed for a real entity diff.
+                raw.parents(&object)
+                    .ok()
+                    .and_then(Iterator::last)
+                    .is_none_or(|parent| {
+                        parent.obj != ROOT || !matches!(parent.prop, Prop::Map(key) if key != field)
+                    })
+            }
+        })
 }
 
 /// Legacy metadata is a lookup aid derived from exact causal views, never an author claim.
-pub(super) fn archive_change_metadata(raw: &mut AutoCommit, change: &Change, legacy_entity_map: Option<&str>) -> Result<Option<HistoryCapturedChangeMetadata>, String> {
-    if let Some(metadata) = change_metadata(change) { return Ok(Some(metadata)); }
-    let Some(field) = legacy_entity_map else { return Ok(None); };
-    if change.deps().iter().any(|hash| raw.get_change_meta_by_hash(hash).is_none()) { return Ok(None); }
+pub(super) fn archive_change_metadata(
+    raw: &mut AutoCommit,
+    change: &Change,
+    legacy_entity_map: Option<&str>,
+) -> Result<Option<HistoryCapturedChangeMetadata>, String> {
+    if let Some(metadata) = change_metadata(change) {
+        return Ok(Some(metadata));
+    }
+    let Some(field) = legacy_entity_map else {
+        return Ok(None);
+    };
+    if change
+        .deps()
+        .iter()
+        .any(|hash| raw.get_change_meta_by_hash(hash).is_none())
+    {
+        return Ok(None);
+    }
     let mut replay;
     let view = if raw.get_change_meta_by_hash(&change.hash()).is_some() {
-        if !may_touch_legacy_entities(raw, change, field) { return Ok(None); }
+        if !may_touch_legacy_entities(raw, change, field) {
+            return Ok(None);
+        }
         raw
     } else {
-        replay = raw.fork_at(change.deps()).map_err(|_| "Legacy history dependency view is unavailable")?;
-        replay.apply_changes(vec![change.clone()]).map_err(|_| "Legacy history change cannot be reconstructed")?;
+        replay = raw
+            .fork_at(change.deps())
+            .map_err(|_| "Legacy history dependency view is unavailable")?;
+        replay
+            .apply_changes(vec![change.clone()])
+            .map_err(|_| "Legacy history change cannot be reconstructed")?;
         &mut replay
     };
     let after = [change.hash()];
@@ -144,27 +197,59 @@ pub(super) fn archive_change_metadata(raw: &mut AutoCommit, change: &Change, leg
                 entities.insert(id.clone());
             } else {
                 match patch.action {
-                    PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } => { entities.insert(key); },
-                    PatchAction::Conflict { prop: Prop::Map(key) } | PatchAction::Increment { prop: Prop::Map(key), .. } => { entities.insert(key); },
-                    _ => {},
+                    PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } => {
+                        entities.insert(key);
+                    }
+                    PatchAction::Conflict {
+                        prop: Prop::Map(key),
+                    }
+                    | PatchAction::Increment {
+                        prop: Prop::Map(key),
+                        ..
+                    } => {
+                        entities.insert(key);
+                    }
+                    _ => {}
                 }
             }
-        } else if patch.path.is_empty() && matches!(&patch.action,
-            PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } if key == field) {
+        } else if patch.path.is_empty()
+            && matches!(&patch.action,
+            PatchAction::PutMap { key, .. } | PatchAction::DeleteMap { key } if key == field)
+        {
             // Replacing/removing the whole entity map affects both the old and new keys.
             for frontier in [change.deps(), after.as_slice()] {
-                if let Some((_, map)) = view.get_at(ROOT, field, frontier).map_err(|_| "Legacy entity map view is unavailable")? {
+                if let Some((_, map)) = view
+                    .get_at(ROOT, field, frontier)
+                    .map_err(|_| "Legacy entity map view is unavailable")?
+                {
                     entities.extend(view.keys_at(&map, frontier));
                 }
             }
         }
-        if entities.len() > 16_384 { return Err("Legacy change entity index exceeds limit".into()); }
+        if entities.len() > 16_384 {
+            return Err("Legacy change entity index exceeds limit".into());
+        }
     }
-    if entities.is_empty() { return Ok(None); }
-    for id in &entities { history_entity_index_id(id)?; }
-    let message = change.message().filter(|message| message.len() <= 16 * 1024).map(str::to_owned);
-    Ok(Some(HistoryCapturedChangeMetadata { time: change.timestamp(), actor: change.actor_id().to_hex_string(),
-        action: "change".into(), entity_ids: entities.into_iter().collect(), person_id: None, device_id: None, message, imported: true }))
+    if entities.is_empty() {
+        return Ok(None);
+    }
+    for id in &entities {
+        history_entity_index_id(id)?;
+    }
+    let message = change
+        .message()
+        .filter(|message| message.len() <= 16 * 1024)
+        .map(str::to_owned);
+    Ok(Some(HistoryCapturedChangeMetadata {
+        time: change.timestamp(),
+        actor: change.actor_id().to_hex_string(),
+        action: "change".into(),
+        entity_ids: entities.into_iter().collect(),
+        person_id: None,
+        device_id: None,
+        message,
+        imported: true,
+    }))
 }
 
 #[cfg(test)]
@@ -190,11 +275,27 @@ fn legacy_entity_scan_skips_overwritten_root_text_and_keeps_hidden_card_paths() 
     let card_change = doc.get_change_by_hash(&card_change).unwrap();
     let delete_change = doc.get_change_by_hash(&delete_change).unwrap();
     assert!(!may_touch_legacy_entities(&doc, &title_change, "entities"));
-    assert!(archive_change_metadata(&mut doc, &title_change, Some("entities")).unwrap().is_none());
+    assert!(
+        archive_change_metadata(&mut doc, &title_change, Some("entities"))
+            .unwrap()
+            .is_none()
+    );
     assert!(may_touch_legacy_entities(&doc, &card_change, "entities"));
-    assert_eq!(archive_change_metadata(&mut doc, &card_change, Some("entities")).unwrap().unwrap().entity_ids, ["card-1"]);
+    assert_eq!(
+        archive_change_metadata(&mut doc, &card_change, Some("entities"))
+            .unwrap()
+            .unwrap()
+            .entity_ids,
+        ["card-1"]
+    );
     assert!(may_touch_legacy_entities(&doc, &delete_change, "entities"));
-    assert_eq!(archive_change_metadata(&mut doc, &delete_change, Some("entities")).unwrap().unwrap().entity_ids, ["card-1"]);
+    assert_eq!(
+        archive_change_metadata(&mut doc, &delete_change, Some("entities"))
+            .unwrap()
+            .unwrap()
+            .entity_ids,
+        ["card-1"]
+    );
 }
 
 impl VerifiedHistoryArchiveCapture {
@@ -307,7 +408,11 @@ impl VerifiedHistoryArchiveCapture {
                 admission_revision: self.preparation.admission_revision().into(),
                 authority_revision: self.preparation.authority_digest().into(),
                 capture_revision: self.capture_revision.clone(),
-                metadata: archive_change_metadata(&mut document, change, self.legacy_entity_map.as_deref())?,
+                metadata: archive_change_metadata(
+                    &mut document,
+                    change,
+                    self.legacy_entity_map.as_deref(),
+                )?,
             };
             let captured_id = record(writer, &context, &captured)?;
             index.push(format!("change/{hash}"), captured_id.clone(), writer)?;
@@ -316,8 +421,13 @@ impl VerifiedHistoryArchiveCapture {
                 let chronological_key = format!("{descending_time:016x}/{hash}");
                 for entity in &metadata.entity_ids {
                     entity_entry_count += 1;
-                    if entity_entry_count > 1_048_576 { return Err("Archived entity version index exceeds limit".into()); }
-                    entity_versions.entry(entity.clone()).or_default().insert(chronological_key.clone(), captured_id.clone());
+                    if entity_entry_count > 1_048_576 {
+                        return Err("Archived entity version index exceeds limit".into());
+                    }
+                    entity_versions
+                        .entry(entity.clone())
+                        .or_default()
+                        .insert(chronological_key.clone(), captured_id.clone());
                 }
             }
         }
@@ -346,12 +456,24 @@ impl VerifiedHistoryArchiveCapture {
             let digest = history_entity_index_id(&entity_id)?;
             let entity_context = child(&context, format!("entity/{digest}/versions"));
             let mut entity_index = IndexBuilder::new(entity_context.clone())?;
-            for (key, id) in versions { entity_index.push(key, id, writer)?; }
-            let entity_record = HistoryCapturedEntityIndex { kind: "workspace-history-entity-index".into(), version: 1,
-                entity_id, context: entity_context, root: entity_index.finish(writer)? };
-            entity_records.insert(format!("entity/{digest}"), record(writer, &context, &entity_record)?);
+            for (key, id) in versions {
+                entity_index.push(key, id, writer)?;
+            }
+            let entity_record = HistoryCapturedEntityIndex {
+                kind: "workspace-history-entity-index".into(),
+                version: 1,
+                entity_id,
+                context: entity_context,
+                root: entity_index.finish(writer)?,
+            };
+            entity_records.insert(
+                format!("entity/{digest}"),
+                record(writer, &context, &entity_record)?,
+            );
         }
-        for (key, id) in entity_records { index.push(key, id, writer)?; }
+        for (key, id) in entity_records {
+            index.push(key, id, writer)?;
+        }
         for (i, original) in source.pending_change_bytes.iter().enumerate() {
             let reference = writer::bytes(
                 writer,

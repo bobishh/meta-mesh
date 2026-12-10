@@ -66,7 +66,8 @@ fn attest_owner(
     };
     if serde_json::to_vec(&envelope_bound)
         .map_err(|_| "Invalid baseline payload encoding")?
-        .len() > MAX_ATTESTED_HISTORY_BASELINE_BYTES
+        .len()
+        > MAX_ATTESTED_HISTORY_BASELINE_BYTES
     {
         return Err("Owner-attested history baseline exceeds preparation limit".into());
     }
@@ -75,10 +76,14 @@ fn attest_owner(
 
 fn refresh_baseline_id(payload: &mut HistoryBaselinePayload) -> Result<(), String> {
     payload.baseline_id.clear();
-    let mut unsigned = serde_json::to_value(&*payload)
-        .map_err(|_| "Invalid baseline payload encoding")?;
-    unsigned.as_object_mut().ok_or("Invalid baseline payload encoding")?.remove("baselineId");
-    payload.baseline_id = history_archive_object_id(crate::canonicalize_json(&unsigned)?.as_bytes());
+    let mut unsigned =
+        serde_json::to_value(&*payload).map_err(|_| "Invalid baseline payload encoding")?;
+    unsigned
+        .as_object_mut()
+        .ok_or("Invalid baseline payload encoding")?
+        .remove("baselineId");
+    payload.baseline_id =
+        history_archive_object_id(crate::canonicalize_json(&unsigned)?.as_bytes());
     Ok(())
 }
 
@@ -87,7 +92,12 @@ pub(super) fn prepare<'a>(
     parent: HistoryBaselineParent<'_>,
 ) -> Result<HistoryBaselineProposal<'a>, String> {
     let coverage = basis.coverage();
-    let mut proposal = prepare_payload(basis.capture(), basis.rebase(), parent, coverage.catalogue().clone())?;
+    let mut proposal = prepare_payload(
+        basis.capture(),
+        basis.rebase(),
+        parent,
+        coverage.catalogue().clone(),
+    )?;
     proposal.payload.locator_root = Some(coverage.locator_root().clone());
     proposal.payload.storage = Some(HistoryBaselineStorage {
         authority: coverage.authority().clone(),
@@ -106,7 +116,8 @@ pub(super) fn prepare<'a>(
     };
     if serde_json::to_vec(&envelope_bound)
         .map_err(|_| "Invalid baseline payload encoding")?
-        .len() > MAX_HISTORY_BASELINE_BYTES
+        .len()
+        > MAX_HISTORY_BASELINE_BYTES
     {
         return Err("History baseline envelope exceeds preparation limit".into());
     }
@@ -204,7 +215,11 @@ fn prepare_payload<'a>(
         scope_control_epoch: None,
         current_control: None,
     };
-    Ok(HistoryBaselineProposal { capture, rebase, payload })
+    Ok(HistoryBaselineProposal {
+        capture,
+        rebase,
+        payload,
+    })
 }
 
 // These values are derived from verified typed snapshots, never arbitrary host JSON.

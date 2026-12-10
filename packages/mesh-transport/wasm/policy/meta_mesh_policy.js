@@ -5015,6 +5015,25 @@ export class WasmWorkspaceJoinHandshake {
 if (Symbol.dispose) WasmWorkspaceJoinHandshake.prototype[Symbol.dispose] = WasmWorkspaceJoinHandshake.prototype.free;
 
 /**
+ * Check a Bao response against a blob's descriptor and return verified bytes.
+ * @param {any} descriptor
+ * @param {bigint} index
+ * @param {Uint8Array} proof
+ * @returns {Uint8Array}
+ */
+export function decodeBlobChunkProof(descriptor, index, proof) {
+    const ptr0 = passArray8ToWasm0(proof, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.decodeBlobChunkProof(descriptor, index, ptr0, len0);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v2;
+}
+
+/**
  * @returns {string}
  */
 export function mesh_version() {
@@ -5027,6 +5046,24 @@ export function mesh_version() {
         return getStringFromWasm0(ret[0], ret[1]);
     } finally {
         wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * Check a decrypted Rusty chunk against the descriptor and Bao outboard.
+ * @param {any} descriptor
+ * @param {bigint} index
+ * @param {Uint8Array} plaintext
+ * @param {Uint8Array} outboard
+ */
+export function verifyBlobOutboardChunk(descriptor, index, plaintext, outboard) {
+    const ptr0 = passArray8ToWasm0(plaintext, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray8ToWasm0(outboard, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.verifyBlobOutboardChunk(descriptor, index, ptr0, len0, ptr1, len1);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
     }
 }
 function __wbg_get_imports() {

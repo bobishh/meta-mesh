@@ -46,7 +46,6 @@ export type RustyScopeEnrollmentAuthorization = {
   writeTokenHash: string
   revoked: boolean
   expiresAt: number
-  minimumWriterVersion?: 2
   managementRevision?: number
 }
 
@@ -61,7 +60,6 @@ export type RustyScopePolicyReceiptPayload = {
   challengeId: string
   scopePurpose?: "workspace" | "person-identity"
   authorizationHash: string
-  minimumWriterVersion?: 2
 }
 
 export type RustyScopePolicyReceipt = SignedEnvelope<RustyScopePolicyReceiptPayload>
@@ -87,7 +85,6 @@ export type RustyScopeEnrollmentBinding = {
   readTokenHash: string
   writeTokenHash: string
   revoked: boolean
-  minimumWriterVersion?: 2
 }
 
 export type RustyScopeEnrollmentJournal = {
@@ -118,7 +115,6 @@ export type RustyScopeEnrollmentClientOptions = {
 
 export type RustyScopeEnrollmentOptions = {
   revoked?: boolean
-  minimumWriterVersion?: 2
   requireExactRetry?: boolean
   expectedPolicyRevision?: number
   /** Explicit compatibility for legacy scopes with no signed scope policy or person management policy; Rusty still enforces managed scopes. */
@@ -158,18 +154,13 @@ export function createRustyScopeEnrollmentClient(options: RustyScopeEnrollmentCl
 
   async function enroll(enrollmentOptions: RustyScopeEnrollmentOptions = {}): Promise<RustyScopeEnrollmentResult> {
     const revoked = enrollmentOptions.revoked ?? false
-    const minimumWriterVersion = enrollmentOptions.minimumWriterVersion
     const expectedPolicyRevision = enrollmentOptions.expectedPolicyRevision
-    if (minimumWriterVersion !== undefined && minimumWriterVersion !== 2) throw new Error("Unsupported Rusty writer version")
     if (expectedPolicyRevision !== undefined && (!Number.isSafeInteger(expectedPolicyRevision) || expectedPolicyRevision < 0)) {
       throw new Error("Invalid expected scope policy revision")
     }
 
     await ensureCurrent()
     const service = await discoverAndPin()
-    if (minimumWriterVersion === 2 && featureObject(service, "writerPolicy")?.maximumWriterVersion !== 2) {
-      throw new Error("Rusty service does not advertise the requested writer policy")
-    }
     const managementCapability = await options.getManagementCapability(service)
     await ensureCurrent(managementCapability)
     if (managementCapability) {
@@ -185,7 +176,6 @@ export function createRustyScopeEnrollmentClient(options: RustyScopeEnrollmentCl
       personId: identity.personId, deviceId: options.deviceId, ...(options.scopePurpose ? { scopePurpose: options.scopePurpose } : {}),
       readTokenHash: await sha256Base64Url(new TextEncoder().encode(access.readToken)),
       writeTokenHash: await sha256Base64Url(new TextEncoder().encode(access.writeToken)), revoked,
-      ...(minimumWriterVersion === undefined ? {} : { minimumWriterVersion }),
     }
     const pending = await options.journal.read(binding)
     const supportsRetry = featureFlag(service, "scopeEnrollmentRetry") === 1
@@ -243,7 +233,7 @@ export function createRustyScopeEnrollmentClient(options: RustyScopeEnrollmentCl
     const authorizationHash = await sha256Base64Url(new TextEncoder().encode(canonicalizeJson(request.authorization)))
     if (!receiptCoversEnrollment(receipt.payload, { serviceId: service.serviceId, scopeId: access.scopeId,
       personId: identity.personId, revision: request.authorization.payload.expectedRevision, revoked,
-      challengeId: request.authorization.payload.challengeId, authorizationHash, minimumWriterVersion,
+      challengeId: request.authorization.payload.challengeId, authorizationHash,
       scopePurpose: options.scopePurpose })) {
       throw new Error("Rusty receipt does not cover this connection")
     }
@@ -293,7 +283,6 @@ async function createRequest(input: {
     scopeId: binding.scopeId, personId: binding.personId, deviceId, deviceKeyId: deviceId,
     expectedRevision: challenge.payload.expectedRevision, readTokenHash: binding.readTokenHash,
     writeTokenHash: binding.writeTokenHash, revoked: binding.revoked, expiresAt: challenge.payload.expiresAt,
-    ...(binding.minimumWriterVersion === undefined ? {} : { minimumWriterVersion: binding.minimumWriterVersion }),
     ...(managementCapability ? { managementRevision: managementCapability.payload.revision } : {}),
     ...(input.scopePurpose ? { scopePurpose: input.scopePurpose } : {}),
   }
@@ -339,7 +328,7 @@ async function verifyRequest(body: string, expected: {
   }
   const authorization = request.authorization.payload
   exactKeys(authorization, ["kind", "version", "challengeId", "nonce", "serviceId", "publicOrigin", "scopeId", "personId", "deviceId",
-    "deviceKeyId", "expectedRevision", "readTokenHash", "writeTokenHash", "revoked", "expiresAt"], ["minimumWriterVersion", "managementRevision", "scopePurpose"])
+    "deviceKeyId", "expectedRevision", "readTokenHash", "writeTokenHash", "revoked", "expiresAt"], ["managementRevision", "scopePurpose"])
   const challenge = request.challenge.payload
   const expectedAuthorization: RustyScopeEnrollmentAuthorization = {
     kind: "rusty-scope-enrollment", version: 1, challengeId: challenge.challengeId, nonce: challenge.nonce,
@@ -347,7 +336,6 @@ async function verifyRequest(body: string, expected: {
     personId: expected.binding.personId, deviceId: expected.binding.deviceId, deviceKeyId: expected.binding.deviceId,
     expectedRevision: challenge.expectedRevision, readTokenHash: expected.binding.readTokenHash,
     writeTokenHash: expected.binding.writeTokenHash, revoked: expected.binding.revoked, expiresAt: challenge.expiresAt,
-    ...(expected.binding.minimumWriterVersion === undefined ? {} : { minimumWriterVersion: expected.binding.minimumWriterVersion }),
     ...(expected.managementCapability ? { managementRevision: expected.managementCapability.payload.revision } : {}),
     ...(expected.scopePurpose ? { scopePurpose: expected.scopePurpose } : {}),
   }
@@ -430,18 +418,14 @@ async function readBoundedText(response: Response, maximumBytes: number): Promis
 
 function receiptCoversEnrollment(receipt: RustyScopePolicyReceiptPayload, expected: {
   serviceId: string; scopeId: string; personId: string; revision: number; revoked: boolean; challengeId: string;
-  authorizationHash: string; minimumWriterVersion?: 2; scopePurpose?: "workspace" | "person-identity"
+  authorizationHash: string; scopePurpose?: "workspace" | "person-identity"
 }): boolean {
-  const revisionMatches = receipt.revision === expected.revision + 1 ||
-    (expected.minimumWriterVersion === 2 && receipt.revision === expected.revision)
-  const writerVersionMatches = expected.minimumWriterVersion === 2
-    ? receipt.minimumWriterVersion === 2
-    : !Object.hasOwn(receipt, "minimumWriterVersion") || receipt.minimumWriterVersion === 2
+  const revisionMatches = receipt.revision === expected.revision + 1
   return receipt.kind === "rusty-scope-policy-receipt" && receipt.version === 1 && receipt.serviceId === expected.serviceId &&
     receipt.scopeId === expected.scopeId && receipt.personId === expected.personId && revisionMatches &&
     receipt.revoked === expected.revoked && receipt.challengeId === expected.challengeId &&
     receipt.scopePurpose === expected.scopePurpose &&
-    receipt.authorizationHash === expected.authorizationHash && writerVersionMatches
+    receipt.authorizationHash === expected.authorizationHash
 }
 
 function exactKeys(value: unknown, required: string[], optional: string[] = []): asserts value is Record<string, any> {
@@ -449,11 +433,6 @@ function exactKeys(value: unknown, required: string[], optional: string[] = []):
     required.some(key => !Object.hasOwn(value, key)) || Object.keys(value).some(key => !required.includes(key) && !optional.includes(key))) {
     throw new Error("Invalid saved Rusty enrollment request fields")
   }
-}
-
-function featureObject(service: RustyServicePin, name: string): Record<string, unknown> | undefined {
-  const value = service.capabilities[name]
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
 function featureFlag(service: RustyServicePin, name: string): number | undefined {

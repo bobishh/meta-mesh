@@ -55,7 +55,7 @@ it.skipIf(!rustyBinary)("Given an active Identity device absent from the immutab
       certificates: [profile.certificate], ensureCurrent: () => {}, getManagementCapability: async () => undefined,
       ensureManagementCurrent: () => {}, signAuthorization: signOwner, journal: memoryJournal(),
     })
-    await enrollment.enroll({ minimumWriterVersion: 2, allowLegacyUnmanagedScope: true })
+    await enrollment.enroll({ allowLegacyUnmanagedScope: true })
 
     const snapshot = {
       genesis: await signEnvelope(oldDevice.privateKey, { kind: "scope-genesis", version: 1, scopeId: workspaceId,

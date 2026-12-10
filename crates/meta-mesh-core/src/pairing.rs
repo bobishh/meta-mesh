@@ -35,7 +35,9 @@ const PAIRING_FRAME_TYPES: &[&str] = &[
     "mesh-durable-batch",
     "mesh-durable-ack",
     "mesh-blob-request-v1",
+    #[cfg(feature = "legacy-blob-pairing")]
     "mesh-blob-response-v1",
+    #[cfg(feature = "legacy-blob-pairing")]
     "mesh-blob-error-v1",
 ];
 
@@ -644,7 +646,10 @@ mod tests {
     fn enrollment_completion_frame_allows_only_small_receipt_payload() {
         let receipt = br#"{"kind":"mesh-identity-device-enrollment-complete","version":1,"requestId":"00000000-0000-4000-8000-000000000000"}"#;
         let frame = PairingCodec::encode("enroll-complete", "secret", receipt).unwrap();
-        assert_eq!(PairingCodec::decode(&frame, "enroll-complete", "secret").unwrap(), receipt);
+        assert_eq!(
+            PairingCodec::decode(&frame, "enroll-complete", "secret").unwrap(),
+            receipt
+        );
         assert!(PairingCodec::encode("enroll-complete", "secret", &vec![0; 257]).is_err());
     }
 

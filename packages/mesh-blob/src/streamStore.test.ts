@@ -105,7 +105,7 @@ it("Given caller metadata changes while the implementation loads, when publicati
   const originalGuard = vi.fn()
   const options = { ensureCurrent: originalGuard }
   const pending = f.blobs.putStream(requested, source(f.bytes), options)
-  requested.blobId = `sha256:${"A".repeat(43)}`
+  requested.blobId = `blake3:${"a".repeat(64)}`
   options.ensureCurrent = vi.fn()
   await pending
   expect(originalGuard).toHaveBeenCalled()

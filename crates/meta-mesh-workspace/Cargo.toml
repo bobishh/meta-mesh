@@ -1,0 +1,25 @@
+[package]
+name = "meta-mesh-workspace"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+test-support = []
+wasm = ["meta-mesh-core/wasm", "automerge/wasm", "dep:wasm-bindgen"]
+
+[dependencies]
+meta-mesh-core = { path = "../meta-mesh-core" }
+aes-gcm = "0.10"
+automerge = "0.12"
+base64 = "0.22"
+blake3 = "1.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+time = { version = "0.3", features = ["parsing", "formatting"] }
+wasm-bindgen = { version = "=0.2.118", optional = true }
+
+[[example]]
+name = "workspace_parity"
+required-features = ["wasm", "test-support"]

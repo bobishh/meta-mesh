@@ -103,8 +103,13 @@ pub fn prepare_workspace_history_with_policy(
 ) -> Result<VerifiedHistoryPreparation, String> {
     validate_application_policy_id(policy_id)?;
     prepare_workspace_history_with_content(
-        source, signer, basis,
-        HistoryPolicyVersions { current: policy_id, compatible: &[] },
+        source,
+        signer,
+        basis,
+        HistoryPolicyVersions {
+            current: policy_id,
+            compatible: &[],
+        },
         &mut ApplicationContent(&mut policy),
     )
 }
@@ -268,7 +273,9 @@ pub(crate) fn validate_application_policy_id(id: &str) -> Result<(), String> {
             !name.is_empty()
                 && !name.starts_with("mesh-")
                 && name.bytes().all(|byte| {
-                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'-' | b'.')
                 })
                 && !version.starts_with('0')
                 && version.bytes().all(|byte| byte.is_ascii_digit())

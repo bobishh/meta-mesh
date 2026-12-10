@@ -9,19 +9,7 @@ use std::{
 };
 use wasm_bindgen::prelude::*;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BlobDescriptor {
-    pub kind: String,
-    pub version: u32,
-    #[serde(rename = "blobId")]
-    pub blob_id: String,
-    pub hash: String,
-    pub ticket: String,
-    pub name: String,
-    #[serde(rename = "mediaType")]
-    pub media_type: String,
-    pub size: usize,
-}
+pub use meta_mesh_core::blob::BlobDescriptor;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParsedTicket {
@@ -50,37 +38,24 @@ impl BlobEngine {
         data: &[u8],
         name: &str,
         media_type: &str,
-        node_endpoint: Option<&str>,
     ) -> Result<BlobDescriptor, String> {
-        let hash = Self::hash_for_data(data);
-        let hash_hex = hash.to_hex().to_string();
-        let blob_id = format!("blake3:{}", hash_hex);
+        let descriptor = BlobDescriptor::from_bytes(data, name.to_owned(), media_type.to_owned())?;
+        let hash = Hash::from(descriptor.validate()?);
+        self.storage
+            .write()
+            .map_err(|error| error.to_string())?
+            .insert(hash, Bytes::copy_from_slice(data));
+        Ok(descriptor)
+    }
 
-        let ticket = if let Some(endpoint) = node_endpoint {
-            if let Ok(node_id) = iroh::EndpointId::from_str(endpoint) {
-                let addr = EndpointAddr::new(node_id);
-                BlobTicket::new(addr, hash, BlobFormat::Raw).to_string()
-            } else {
-                format!("iroh-blob:{}:{}", endpoint, hash_hex)
-            }
-        } else {
-            format!("iroh-blob:local:{}", hash_hex)
-        };
-
-        // Store bytes
-        let mut store = self.storage.write().map_err(|e| e.to_string())?;
-        store.insert(hash, Bytes::copy_from_slice(data));
-
-        Ok(BlobDescriptor {
-            kind: "blob".to_string(),
-            version: 1,
-            blob_id,
-            hash: hash_hex,
-            ticket,
-            name: name.to_string(),
-            media_type: media_type.to_string(),
-            size: data.len(),
-        })
+    pub fn create_ticket(hash: &str, endpoint: &str) -> Result<String, String> {
+        let node = iroh::EndpointId::from_str(endpoint).map_err(|error| error.to_string())?;
+        Ok(BlobTicket::new(
+            EndpointAddr::new(node),
+            Self::parse_hash(hash)?,
+            BlobFormat::Raw,
+        )
+        .to_string())
     }
 
     pub fn put_blob(&self, hash_str: &str, data: &[u8]) -> Result<(), String> {
@@ -161,11 +136,10 @@ impl WasmBlobEngine {
         data: &[u8],
         name: &str,
         media_type: &str,
-        node_endpoint: Option<String>,
     ) -> Result<JsValue, JsValue> {
         let desc = self
             .inner
-            .create_blob(data, name, media_type, node_endpoint.as_deref())
+            .create_blob(data, name, media_type)
             .map_err(|e| JsError::new(&e))?;
         serde_wasm_bindgen::to_value(&desc).map_err(|e| JsError::new(&e.to_string()).into())
     }
@@ -194,6 +168,11 @@ impl WasmBlobEngine {
         self.inner
             .verify_blob(hash, data)
             .map_err(|e| JsError::new(&e).into())
+    }
+
+    #[wasm_bindgen(js_name = createTicket)]
+    pub fn create_ticket(&self, hash: &str, endpoint: &str) -> Result<String, JsValue> {
+        BlobEngine::create_ticket(hash, endpoint).map_err(|error| JsError::new(&error).into())
     }
 
     #[wasm_bindgen(js_name = parseTicket)]

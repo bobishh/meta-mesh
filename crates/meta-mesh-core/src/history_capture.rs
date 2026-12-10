@@ -3,8 +3,8 @@ use crate::{WorkspaceWriteAuthorizationSnapshot, history_preparation::VerifiedHi
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
-mod catalogue;
 mod archived_snapshot;
+mod catalogue;
 mod entity_history;
 mod original_json;
 pub(crate) mod source;
@@ -12,13 +12,17 @@ mod storage;
 mod writer;
 
 pub use archived_snapshot::verify_archived_snapshot;
-pub use entity_history::{VerifiedArchivedEntityVersion, read_archived_entity_version, read_archived_peer_entity_version};
+pub use catalogue::{
+    HistoryArchiveCatalogue, HistoryCapturedChange, HistoryCapturedChangeMetadata,
+    HistoryCapturedEntityIndex, history_entity_index_id,
+};
+pub use entity_history::{
+    VerifiedArchivedEntityVersion, read_archived_entity_version, read_archived_peer_entity_version,
+};
 pub use source::HistoryArchivePlaintextReader;
-pub use catalogue::{HistoryArchiveCatalogue, HistoryCapturedChange, HistoryCapturedChangeMetadata, HistoryCapturedEntityIndex, history_entity_index_id};
 pub use storage::{
-    HistoryArchiveEncryptedReader, VerifiedHistoryArchiveStorage,
-    read_history_archive_control, read_history_archive_source_document,
-    resolve_history_archive_ciphertext_id,
+    HistoryArchiveEncryptedReader, VerifiedHistoryArchiveStorage, read_history_archive_control,
+    read_history_archive_source_document, resolve_history_archive_ciphertext_id,
 };
 pub use writer::{HistoryArchiveBytesReference, HistoryArchiveObjectBinding, HistoryArchiveWriter};
 

@@ -1,6 +1,6 @@
-use iroh::RelayUrl;
 #[cfg(test)]
 use iroh::EndpointId;
+use iroh::RelayUrl;
 #[cfg(test)]
 use iroh_base::CustomAddr;
 use tokio::sync::{mpsc, oneshot};

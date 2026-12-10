@@ -25,3 +25,7 @@ export * from "./runtime"
 export * from "./rustyReplica"
 export * from "./rustyIdentityCatalogAccessClient"
 import { meshRustRuntime } from "./runtime"
+
+export { getRustyBlobChunk, putRustyBlobChunk } from "./rustyBlobChunks"
+
+export { discoverRustyService } from "./rustyDiscovery"

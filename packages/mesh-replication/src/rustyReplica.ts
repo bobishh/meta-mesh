@@ -161,8 +161,8 @@ export async function fetchRusty(url: string, init: RequestInit, fetcher: RustyF
   return response
 }
 
-/** Read a JSON body with a caller-tightened bound; over-budget reads cancel the source stream. */
-export async function readRustyJsonBody(response: Response, maximumBytes = 32 * 1024 * 1024): Promise<unknown> {
+/** Read bounded response bytes and cancel over-budget streams. */
+export async function readRustyBytes(response: Response, maximumBytes: number): Promise<Uint8Array<ArrayBuffer>> {
   if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 0) throw new Error("Invalid Rusty response limit")
   const declared = response.headers.get("Content-Length")
   if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maximumBytes)) {
@@ -190,6 +190,11 @@ export async function readRustyJsonBody(response: Response, maximumBytes = 32 * 
   const bytes = new Uint8Array(length)
   let offset = 0
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length }
+  return bytes
+}
+
+export async function readRustyJsonBody(response: Response, maximumBytes = 32 * 1024 * 1024): Promise<unknown> {
+  const bytes = await readRustyBytes(response, maximumBytes)
   let value: unknown
   try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) }
   catch { throw new RustyResponseError("Invalid Rusty JSON response", { status: response.status }) }
@@ -232,7 +237,7 @@ export async function uploadRustyObject(access: RustyReplicaAccess, object: Blin
   if (!Number.isSafeInteger(observedSequence) || observedSequence < 0 ||
       typeof requestId !== "string" || !/^[\x21-\x7e]{1,128}$/.test(requestId)) throw new Error("Invalid Rusty upload request")
   const id = await rustyObjectId(object)
-  const response = await fetchRusty(`${rustyOrigin(access.origin)}/v2/scopes/${encodeURIComponent(access.scopeId)}/objects/${id}?writerVersion=2&observedSequence=${observedSequence}`, {
+  const response = await fetchRusty(`${rustyOrigin(access.origin)}/v2/scopes/${encodeURIComponent(access.scopeId)}/objects/${id}?observedSequence=${observedSequence}`, {
     method: "PUT", signal: AbortSignal.timeout(30000),
     headers: { ...rustyProducerHeaders(access), Authorization: `Bearer ${access.writeToken}`, "Content-Type": "application/json", "X-Rusty-Request-Id": requestId },
     body: JSON.stringify(object),

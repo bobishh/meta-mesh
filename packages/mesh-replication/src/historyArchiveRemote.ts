@@ -142,7 +142,7 @@ export function createArchiveRemote(accessInput: ArchiveRemoteAccess, port: Arch
       const expected: ArchiveStorageReceipt["payload"] = { kind: "blind-archive-storage-receipt", version: 1,
         serviceId: await identity(), scopeId: access.scopeId, policyRevision: access.policyRevision,
         requestId, objectId, keyEpoch: object.keyEpoch }
-      return verifiedReceipt(await request(`archives/${objectId}?writerVersion=2`, "PUT", access.writeToken, object, requestId), expected)
+      return verifiedReceipt(await request(`archives/${objectId}`, "PUT", access.writeToken, object, requestId), expected)
     },
     async download(id: string): Promise<EncryptedArchiveObject> {
       validateArchiveObjectId(id)
