@@ -41,9 +41,9 @@ controls, fresh DOT/JSON graph export, and Rust conformance replay with:
 ./formal/check_causal_admission.sh --graph-dir /tmp/meta-mesh-causal-admission-graph
 ```
 
-The runner pins the official TLA+ tools 1.8.0 release by SHA-256. Its cache is
-separate from the co-ownership model. Positive safety checks raw evidence
-retention, projection agreement with the reference policy, quarantine
+The runner shares the checksum-verified TLC cache with the other models.
+Positive safety checks raw evidence retention, projection agreement with the
+reference policy, quarantine
 retention, dependency closure, and missing-dependency exclusion. The liveness
 specification requires weakly fair reclassification at both replicas; once
 the shared evidence contains all five changes and both authority proofs, weakly

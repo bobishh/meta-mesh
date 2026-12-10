@@ -1,4 +1,4 @@
-"""Create a minimal disposable copy of a Rust Cargo workspace."""
+"""Create a disposable copy of the MetaMesh Cargo workspace."""
 import json
 from pathlib import Path
 import shutil
@@ -13,8 +13,8 @@ def _copy_tree(source: Path, destination: Path) -> None:
     )
 
 
-def copy_workspace(source: Path, destination: Path, extra_paths=()) -> None:
-    """Copy the root manifest, lockfile, every workspace member, and extra paths."""
+def copy_workspace(source: Path, destination: Path) -> None:
+    """Copy the Cargo workspace, vendored dependency, and shared test fixtures."""
     source = Path(source).resolve()
     destination = Path(destination)
     metadata = subprocess.run(
@@ -40,9 +40,14 @@ def copy_workspace(source: Path, destination: Path, extra_paths=()) -> None:
     shutil.copy2(source / "Cargo.toml", destination / "Cargo.toml")
     shutil.copy2(source / "Cargo.lock", destination / "Cargo.lock")
     paths = {Path(package["manifest_path"]).parent for package in members}
-    paths.update(source / path for path in extra_paths)
+    paths.update((source / "vendor/iroh-webrtc-transport",
+                  source / "packages/mesh-replication/fixtures"))
     for path in sorted(paths):
         if not path.is_dir():
             raise FileNotFoundError(path)
         relative = path.relative_to(source)
         _copy_tree(path, destination / relative)
+
+    blob_vector = Path("packages/mesh-blob/src/blobVector.json")
+    (destination / blob_vector).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source / blob_vector, destination / blob_vector)

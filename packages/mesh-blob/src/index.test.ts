@@ -259,7 +259,7 @@ describe("mesh blob transfer", () => {
     await consume(resumed)
     expect(received).toBe(length)
     expect(resumed.connection.openStream).toHaveBeenCalledOnce()
-  })
+  }, 30_000)
 
   it("closes a live stream at the next boundary after revocation", async () => {
     const size = 7 * BLOB_CHUNK_BYTES

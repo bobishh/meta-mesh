@@ -57,10 +57,7 @@ def main():
             raise RuntimeError(f'{variable}: fresh TLC graph is required')
     with tempfile.TemporaryDirectory(prefix='meta-mesh-rust-mutants-') as directory:
         root = Path(directory)
-        copy_workspace(ROOT, root, extra_paths=(
-            'vendor/iroh-webrtc-transport',
-            'packages/mesh-replication/fixtures',
-        ))
+        copy_workspace(ROOT, root)
         core = root / 'crates/meta-mesh-core'
         for name, filename, before, after, test in MUTATIONS:
             source = core / 'src' / filename

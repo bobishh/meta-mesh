@@ -2131,6 +2131,7 @@ dependencies = [
  "blake3",
  "bytes",
  "futures-lite",
+ "futures-util",
  "hex",
  "iroh",
  "iroh-blobs",

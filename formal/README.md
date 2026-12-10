@@ -26,17 +26,11 @@ models and their required negative controls with:
 ./formal/check.sh
 ```
 
-The script pins the official TLA+ tools 1.8.0 release, verifies its SHA-256
-before execution, and fails if Java/TLC is unavailable. It uses `JAVA_HOME` or
-`java` on `PATH`; on Homebrew macOS it also discovers `openjdk@21` and `openjdk`.
+The runners download the TLA+ tools 1.8.0 JAR tracked in the upstream TLA+ VS Code
+extension repository. `tla-tools-pin.env` records the commit URL and SHA-256,
+which the loader checks before execution. The runners use `JAVA_HOME` or `java`
+on `PATH`. On Homebrew macOS they also discover `openjdk@21` and `openjdk`.
 TLC metadata and counterexample traces are created under temporary directories.
-
-On 2026-10-15, the official v1.8.0 release asset metadata reported SHA-256
-`15d103b7e5617780bcc904c0af12f1ad242e2b345c0301136c5be4588f17edac`,
-matching the CI download.
-All three runners pin this exact digest and still fail closed on any mismatch.
-Fresh CI results must establish conformance for this asset separately from the
-historical measurements below.
 
 Mutation runners copy every Cargo-reported workspace member, the vendored Iroh
 source and shared binary-interop fixtures into a disposable workspace. A missing
@@ -138,9 +132,7 @@ specific failure scenarios rather than all external behavior.
 
 The checked configurations are exhaustive only within these finite bounds.
 Historical results below used the then-published v1.8.0 prerelease asset (TLC
-build 2026.09.25.163503) on 2026-09-25. Current runners use the immutable release
-asset ID and published SHA-256 in `tla-tools-pin.env`; any byte mismatch fails
-closed.
+build 2026.09.25.163503) on 2026-09-25.
 
 | Model | Bound | Result |
 | --- | --- | --- |

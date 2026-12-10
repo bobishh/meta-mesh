@@ -80,10 +80,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Verify formal runner fixtures
         run: python3 -m unittest formal.test_workspace_copy formal.test_tla_tools
+      - name: Install pinned TLC
+        run: sh formal/tla-tools.sh
       - name: Check TLC graphs against Rust and kill implementation mutants
         run: ./formal/check.sh
-        env:
-          GH_TOKEN: ${{ github.token }}
 
   verify:
     runs-on: ubuntu-latest

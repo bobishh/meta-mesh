@@ -14,14 +14,7 @@ class CopyWorkspaceTests(unittest.TestCase):
     def test_copy_contains_every_member_and_has_valid_locked_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             copied = Path(directory) / "workspace"
-            copy_workspace(
-                ROOT,
-                copied,
-                extra_paths=(
-                    "vendor/iroh-webrtc-transport",
-                    "packages/mesh-replication/fixtures",
-                ),
-            )
+            copy_workspace(ROOT, copied)
 
             metadata = subprocess.run(
                 ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1", "--manifest-path", str(copied / "Cargo.toml")],
@@ -46,6 +39,8 @@ class CopyWorkspaceTests(unittest.TestCase):
             ):
                 relative = Path("packages/mesh-replication/fixtures") / fixture
                 self.assertEqual((copied / relative).read_bytes(), (ROOT / relative).read_bytes())
+            blob_vector = Path("packages/mesh-blob/src/blobVector.json")
+            self.assertEqual((copied / blob_vector).read_bytes(), (ROOT / blob_vector).read_bytes())
 
     def test_missing_workspace_member_fails_before_copy_is_used(self):
         with tempfile.TemporaryDirectory() as directory:

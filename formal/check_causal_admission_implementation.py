@@ -94,10 +94,7 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="meta-mesh-causal-admission-mutants-") as directory:
         workspace = Path(directory)
-        copy_workspace(ROOT, workspace, extra_paths=(
-            "vendor/iroh-webrtc-transport",
-            "packages/mesh-replication/fixtures",
-        ))
+        copy_workspace(ROOT, workspace)
 
         baseline = run_test(
             workspace,

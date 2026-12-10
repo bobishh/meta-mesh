@@ -37,7 +37,8 @@ run_case() {
   else
     case "$expected" in
       failure) signature='Invariant Safety is violated' ;;
-      liveness) signature='Temporal property BoardEventuallyLoads was violated' ;;
+      # BoardEventuallyLoads is the only temporal property in this configuration.
+      liveness) signature='Error: Temporal properties were violated.' ;;
       *) signature='unexpected-success-required' ;;
     esac
     if [ "$expected" = pass ] || ! grep -Fq "$signature" "$log"; then

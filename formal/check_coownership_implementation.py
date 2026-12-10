@@ -37,10 +37,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="meta-mesh-coownership-mutants-") as directory:
         root = Path(directory)
-        copy_workspace(ROOT, root, extra_paths=(
-            "vendor/iroh-webrtc-transport",
-            "packages/mesh-replication/fixtures",
-        ))
+        copy_workspace(ROOT, root)
         core = root / "crates/meta-mesh-core"
         source = core / "src/coownership.rs"
 
