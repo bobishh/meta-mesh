@@ -20,7 +20,7 @@ it.skipIf(!nativeFixture)("the same event sequence yields identical checkpoint, 
   const wasm = await loadWasm()
   let checkpoint: string | undefined
   for (const [index, step] of input.steps.entries()) {
-    const actual = JSON.parse(wasm.evaluateWorkspace(JSON.stringify(input.config), JSON.stringify(input.snapshot),
+    const actual = JSON.parse(await wasm.evaluateWorkspace(JSON.stringify(input.config), JSON.stringify(input.snapshot),
       checkpoint, JSON.stringify(step.request), step.time))
     expect(actual).toEqual(results[index])
     checkpoint = actual.checkpoint
