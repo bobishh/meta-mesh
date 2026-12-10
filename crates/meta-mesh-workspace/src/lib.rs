@@ -899,6 +899,7 @@ where
                     return Err("Workspace mirror rotation must retain its prior epoch".into());
                 }
                 next.mirror.outbox.clear();
+                next.mirror.in_flight_upload = None;
                 next.mirror.uploaded.clear();
                 next.mirror.uploaded_blobs.clear();
                 for upload in next.mirror.upload_blobs.values_mut() {
@@ -913,6 +914,9 @@ where
             }
             Event::MirrorStored { id } => {
                 if next.mirror.outbox.remove(&id).is_some() {
+                    if next.mirror.in_flight_upload.as_deref() == Some(id.as_str()) {
+                        next.mirror.in_flight_upload = None;
+                    }
                     next.mirror.uploaded.insert(id);
                     next.upload_at = 0;
                 }
@@ -1479,7 +1483,9 @@ impl Checkpoint {
 
     fn schedule_mirror(&mut self, now_ms: u64, effects: &mut Vec<Effect>, send: bool, poll: bool) {
         if self.departure.is_none() && (poll || now_ms >= self.poll_at) {
-            self.poll_at = now_ms.saturating_add(POLL_MS);
+            if !poll {
+                self.poll_at = now_ms.saturating_add(POLL_MS);
+            }
             effects.push(Effect::Inventory {
                 after: self.mirror.scan_after(),
             });
@@ -1487,10 +1493,17 @@ impl Checkpoint {
         if !send {
             return;
         }
-        if now_ms >= self.upload_at
-            && let Some((id, upload)) = self.mirror.outbox.first_key_value()
+        let next_upload = self
+            .mirror
+            .in_flight_upload
+            .as_ref()
+            .and_then(|id| self.mirror.outbox.get_key_value(id))
+            .or_else(|| self.mirror.outbox.first_key_value());
+        if (poll || now_ms >= self.upload_at)
+            && let Some((id, upload)) = next_upload
             && !upload.refresh_required
         {
+            self.mirror.in_flight_upload = Some(id.clone());
             self.upload_at = now_ms.saturating_add(POLL_MS);
             effects.push(Effect::PutObject {
                 id: id.clone(),

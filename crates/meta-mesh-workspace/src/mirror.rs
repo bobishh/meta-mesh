@@ -152,6 +152,8 @@ impl MirrorScope {
 pub(crate) struct Mirror {
     pub(crate) cursor: u64,
     pub(crate) outbox: BTreeMap<String, MirrorUpload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) in_flight_upload: Option<String>,
     pub(crate) uploaded: BTreeSet<String>,
     pub(crate) waiting: BTreeMap<u64, BTreeSet<String>>,
     pub(crate) upload_blobs: BTreeMap<String, BlobUpload>,
