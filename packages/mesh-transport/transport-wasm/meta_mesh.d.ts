@@ -319,7 +319,7 @@ export class WasmMeshScopeRuntime {
     continueProofReceive(): any;
     finishPublish(control_snapshot: Uint8Array, all_frames_sent: boolean): void;
     constructor(workspace_id: string, secret: string);
-    preparePublish(document: Uint8Array, proof: any, authorization: any, chat: any, mesh: any): any;
+    preparePublish(document: Uint8Array, proof: any, authorization: any, chat: any, mesh: any, control_only?: boolean | null): any;
     provideCachedProofPage(payload: Uint8Array): Uint8Array | undefined;
     provideDocument(document: Uint8Array, response_proof: any): any;
     provideProofPage(payload: Uint8Array, document: Uint8Array, authorization: any): Uint8Array;
@@ -602,7 +602,7 @@ export interface InitOutput {
     readonly wasmmeshscoperuntime_continueProofReceive: (a: number) => [number, number, number];
     readonly wasmmeshscoperuntime_finishPublish: (a: number, b: number, c: number, d: number) => void;
     readonly wasmmeshscoperuntime_new: (a: number, b: number, c: number, d: number) => [number, number, number];
-    readonly wasmmeshscoperuntime_preparePublish: (a: number, b: number, c: number, d: any, e: any, f: any, g: any) => [number, number, number];
+    readonly wasmmeshscoperuntime_preparePublish: (a: number, b: number, c: number, d: any, e: any, f: any, g: any, h: number) => [number, number, number];
     readonly wasmmeshscoperuntime_provideCachedProofPage: (a: number, b: number, c: number) => [number, number, number, number];
     readonly wasmmeshscoperuntime_provideDocument: (a: number, b: number, c: number, d: any) => [number, number, number];
     readonly wasmmeshscoperuntime_provideProofPage: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number, number];

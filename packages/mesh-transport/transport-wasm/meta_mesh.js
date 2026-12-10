@@ -2754,12 +2754,13 @@ export class WasmMeshScopeRuntime {
      * @param {any} authorization
      * @param {any} chat
      * @param {any} mesh
+     * @param {boolean | null} [control_only]
      * @returns {any}
      */
-    preparePublish(document, proof, authorization, chat, mesh) {
+    preparePublish(document, proof, authorization, chat, mesh, control_only) {
         const ptr0 = passArray8ToWasm0(document, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.wasmmeshscoperuntime_preparePublish(this.__wbg_ptr, ptr0, len0, proof, authorization, chat, mesh);
+        const ret = wasm.wasmmeshscoperuntime_preparePublish(this.__wbg_ptr, ptr0, len0, proof, authorization, chat, mesh, isLikeNone(control_only) ? 0xFFFFFF : control_only ? 1 : 0);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
