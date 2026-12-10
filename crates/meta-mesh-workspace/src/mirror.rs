@@ -156,6 +156,8 @@ pub(crate) struct Mirror {
     pub(crate) in_flight_upload: Option<String>,
     pub(crate) uploaded: BTreeSet<String>,
     pub(crate) waiting: BTreeMap<u64, BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) superseded: BTreeSet<automerge::ChangeHash>,
     pub(crate) upload_blobs: BTreeMap<String, BlobUpload>,
     #[serde(default)]
     pub(crate) uploaded_blobs: BTreeSet<String>,

@@ -339,7 +339,7 @@ where
             chunk_at: 0,
         };
         if from_signed_history {
-            for frame in state.replica.signed_frames()? {
+            for frame in state.replica.signed_frames(|_| true)? {
                 state.record(frame, None)?;
             }
         }
@@ -367,22 +367,20 @@ where
         let mut local =
             AutoCommit::load(self.admitted_document()).map_err(|error| error.to_string())?;
         let mut next = self.state.clone();
-        for frame in bootstrap.signed_frames()? {
-            let [change] = frame.changes.as_slice() else {
-                return Err("Workspace bootstrap frame is invalid".into());
-            };
-            let hash = Change::try_from(change.as_slice())
-                .map_err(|error| error.to_string())?
-                .hash();
-            if local.get_change_by_hash(&hash).is_some() {
-                continue;
-            }
-            let (plan, _) = next
-                .replica
-                .receive(&frame, &mut self.app, &self.archive, now_ms)?;
-            next.record(frame, None)?;
-            next.resolve_admission(&plan, self.config.mirror.as_ref())?;
+        let frames =
+            bootstrap.signed_frames(|change| local.get_change_by_hash(&change.hash()).is_none())?;
+        if frames.is_empty() {
+            return Ok(vec![]);
         }
+        // The bootstrap frames are in causal order. Admit their union with the
+        // local journal once, then retain bounded frames for delivery.
+        let (plan, _) =
+            next.replica
+                .receive_frames(&frames, &mut self.app, &self.archive, now_ms)?;
+        for frame in frames {
+            next.record(frame, None)?;
+        }
+        next.resolve_admission(&plan, self.config.mirror.as_ref())?;
         if next.replica.admitted == self.state.replica.admitted {
             return Ok(vec![]);
         }
@@ -964,7 +962,7 @@ where
                 if sequence <= next.mirror.scan_after() {
                     return Ok(effects);
                 }
-                let (frame, baselines) = match self.scope()?.open(object)? {
+                let (mut frame, baselines) = match self.scope()?.open(object)? {
                     MirrorRecord::Delta { frame } => (frame, vec![]),
                     MirrorRecord::Snapshot { frame, baselines } => (frame, baselines),
                 };
@@ -974,13 +972,28 @@ where
                     &baselines
                 };
                 archive = self.activate_lineage(&mut next, lineage, now_ms)?;
+                let active_archive = archive.as_ref().unwrap_or(&self.archive);
+                let had_changes = !frame.changes.is_empty();
+                if let Some(basis) = active_archive.verified() {
+                    frame.id()?;
+                    let active = next
+                        .baselines
+                        .last()
+                        .ok_or("Workspace archive proof is unavailable")?;
+                    next.replica.exclude_superseded_mirror_changes(
+                        &mut frame,
+                        &mut next.mirror.superseded,
+                        |hash| {
+                            let hash = hash.to_string();
+                            hash != basis.envelope().payload.genesis_hash
+                                && active_archive.verify_frontier(&[hash], active).is_ok()
+                        },
+                    )?;
+                }
                 let before = next.replica.admitted.clone();
-                let (mut plan, hashes) = next.replica.receive(
-                    &frame,
-                    &mut self.app,
-                    archive.as_ref().unwrap_or(&self.archive),
-                    now_ms,
-                )?;
+                let (mut plan, hashes) =
+                    next.replica
+                        .receive(&frame, &mut self.app, active_archive, now_ms)?;
                 if self.receive_departure(&mut next, frame.departure.as_ref(), now_ms)? {
                     plan = next.replica.evaluate(
                         &mut self.app,
@@ -994,7 +1007,9 @@ where
                 if archive.is_some() {
                     frame.baselines.clone_from(&next.baselines);
                 }
-                next.delivery.journal.entry(frame.id()?).or_insert(frame);
+                if !had_changes || !frame.changes.is_empty() || frame.departure.is_some() {
+                    next.delivery.journal.entry(frame.id()?).or_insert(frame);
+                }
                 next.poll_at = 0;
                 if archive.is_some() || before != next.replica.admitted {
                     effects.push(self.invalidation());
@@ -1301,6 +1316,30 @@ where
             Archive::restore(&next.baselines, trust, policy)?
         };
         let basis = archive.verified().expect("baseline was supplied");
+        let current_genesis = &basis.envelope().payload.genesis_hash;
+        // The signed archive proved it covers the prior journal. Remember its
+        // roots so an older Rusty inventory cannot replay that lineage.
+        next.mirror.superseded.extend(
+            current
+                .get_changes(&[])
+                .iter()
+                .filter(|change| {
+                    change.deps().is_empty() && change.hash().to_string() != *current_genesis
+                })
+                .map(Change::hash),
+        );
+        for package in &next.baselines[..next.baselines.len() - 1] {
+            let envelope: meta_mesh_core::history_baseline::HistoryBaselineEnvelope =
+                serde_json::from_slice(&package.signed).map_err(|error| error.to_string())?;
+            let genesis = envelope.payload.genesis_hash;
+            if genesis != *current_genesis {
+                next.mirror.superseded.insert(
+                    genesis
+                        .parse()
+                        .map_err(|_| "Invalid compact history root")?,
+                );
+            }
+        }
         let mut snapshot = next.replica.snapshot.clone();
         snapshot.document = basis.document().to_vec();
         let mut replica = Replica::new(snapshot);

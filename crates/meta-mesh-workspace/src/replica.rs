@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use automerge::{AutoCommit, Change};
+use automerge::{AutoCommit, Change, ChangeHash};
 use meta_mesh_core::{
     IncomingWorkspaceChangeAuthorization, WorkspaceWriteAuthorizationSnapshot,
     authorization::verify_workspace_change_signature,
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::{AppAuthority, archive::Archive};
 
 const MAX_FRAME_BYTES: usize = 12 * 1024 * 1024;
+const MAX_BOOTSTRAP_FRAME_CHANGES: usize = 256;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -107,27 +108,64 @@ impl Replica {
         Ok(())
     }
 
-    pub(crate) fn signed_frames(&self) -> Result<Vec<Changes>, String> {
+    pub(crate) fn signed_frames(
+        &self,
+        mut include: impl FnMut(&Change) -> bool,
+    ) -> Result<Vec<Changes>, String> {
         let mut document = AutoCommit::load(&self.admitted).map_err(|error| error.to_string())?;
         let mut proofs_by_hash = BTreeMap::<_, Vec<_>>::new();
-        for proof in &self.proofs {
+        for (index, proof) in self.proofs.iter().enumerate() {
             for hash in &proof.signed.payload.hashes {
-                proofs_by_hash.entry(hash.as_str()).or_default().push(proof);
+                proofs_by_hash.entry(hash.as_str()).or_default().push(index);
             }
         }
-        Ok(document
+        let changes = document
             .get_changes(&[])
-            .iter()
+            .into_iter()
+            .filter(|change| include(change))
             .filter_map(|change| {
-                let hash = change.hash().to_string();
-                let proofs = proofs_by_hash.get(hash.as_str())?;
-                Some(Changes {
-                    changes: vec![change.raw_bytes().to_vec()],
-                    proofs: proofs.iter().copied().cloned().collect(),
-                    ..Changes::default()
-                })
+                let indexes = proofs_by_hash.get(change.hash().to_string().as_str())?;
+                Some((change, indexes.as_slice()))
             })
-            .collect())
+            .collect::<Vec<_>>();
+        let mut frames = Vec::new();
+        for batch in changes.chunks(MAX_BOOTSTRAP_FRAME_CHANGES) {
+            self.push_signed_frames(batch, &mut frames)?;
+        }
+        Ok(frames)
+    }
+
+    fn push_signed_frames(
+        &self,
+        batch: &[(Change, &[usize])],
+        frames: &mut Vec<Changes>,
+    ) -> Result<(), String> {
+        let indexes = batch
+            .iter()
+            .flat_map(|(_, indexes)| *indexes)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let frame = Changes {
+            changes: batch
+                .iter()
+                .map(|(change, _)| change.raw_bytes().to_vec())
+                .collect(),
+            proofs: indexes
+                .into_iter()
+                .map(|index| self.proofs[index].clone())
+                .collect(),
+            ..Changes::default()
+        };
+        match frame.id() {
+            Ok(_) => frames.push(frame),
+            Err(_) if batch.len() > 1 => {
+                let (left, right) = batch.split_at(batch.len() / 2);
+                self.push_signed_frames(left, frames)?;
+                self.push_signed_frames(right, frames)?;
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     pub(crate) fn export(&self) -> Result<Changes, String> {
@@ -153,23 +191,80 @@ impl Replica {
         now_ms: u64,
     ) -> Result<(CausalAdmissionPlan, BTreeSet<String>), String> {
         frame.id()?;
+        self.receive_frames(std::slice::from_ref(frame), app, archive, now_ms)
+    }
+
+    pub(crate) fn exclude_superseded_mirror_changes(
+        &mut self,
+        frame: &mut Changes,
+        superseded: &mut BTreeSet<ChangeHash>,
+        mut archived_root: impl FnMut(ChangeHash) -> bool,
+    ) -> Result<(), String> {
+        let pending = decode_changes(&self.pending)?;
+        let incoming = decode_changes(&frame.changes)?;
+        let mut children = BTreeMap::<_, Vec<_>>::new();
+        let mut rejected = Vec::new();
+        for change in pending.iter().chain(&incoming) {
+            let hash = change.hash();
+            if (change.deps().is_empty() && archived_root(hash))
+                || change.deps().iter().any(|dep| superseded.contains(dep))
+            {
+                rejected.push(hash);
+            }
+            for dep in change.deps() {
+                children.entry(*dep).or_default().push(hash);
+            }
+        }
+        // A hash commits to its dependencies. Once a change is rooted outside
+        // the compact history, receiving more bytes cannot make it a valid tail.
+        while let Some(hash) = rejected.pop() {
+            if superseded.insert(hash) {
+                if superseded.len() > 1_000_000 {
+                    return Err("Workspace mirror superseded history exceeds size limit".into());
+                }
+                rejected.extend(children.remove(&hash).into_iter().flatten());
+            }
+        }
+        retain_current_changes(&mut self.pending, pending, superseded);
+        retain_current_changes(&mut frame.changes, incoming, superseded);
+        Ok(())
+    }
+
+    pub(crate) fn receive_frames<A: AppAuthority>(
+        &mut self,
+        frames: &[Changes],
+        app: &mut A,
+        archive: &Archive,
+        now_ms: u64,
+    ) -> Result<(CausalAdmissionPlan, BTreeSet<String>), String> {
         let mut raw =
             AutoCommit::load(&self.snapshot.document).map_err(|error| error.to_string())?;
         let mut staged = BTreeMap::new();
         let mut received = BTreeSet::new();
         let mut new_hashes = BTreeSet::new();
-        for bytes in &frame.changes {
+        for bytes in frames.iter().flat_map(|frame| &frame.changes) {
             let change = Change::try_from(bytes.as_slice()).map_err(|error| error.to_string())?;
             let hash = change.hash().to_string();
             received.insert(hash.clone());
             if raw.get_change_by_hash(&change.hash()).is_none() {
                 new_hashes.insert(hash.clone());
-                staged.insert(hash, change);
+                if change
+                    .deps()
+                    .iter()
+                    .all(|dep| raw.get_change_by_hash(dep).is_some())
+                {
+                    raw.apply_changes([change])
+                        .map_err(|error| error.to_string())?;
+                } else {
+                    staged.insert(hash, change);
+                }
             }
         }
         for bytes in &self.pending {
             let change = Change::try_from(bytes.as_slice()).map_err(|error| error.to_string())?;
-            staged.insert(change.hash().to_string(), change);
+            if raw.get_change_by_hash(&change.hash()).is_none() {
+                staged.insert(change.hash().to_string(), change);
+            }
         }
         // Automerge retains an internal queue. Keep unresolved changes explicitly so
         // checkpointing an incomplete frame never depends on that queue's format.
@@ -192,8 +287,15 @@ impl Replica {
                     .map_err(|error| error.to_string())?;
             }
         }
-        let mut proofs = self.proofs.clone();
-        for proof in &frame.proofs {
+        let mut proofs = BTreeMap::<_, Vec<_>>::new();
+        for proof in &self.proofs {
+            proofs
+                .entry(&proof.signed.signature)
+                .or_default()
+                .push(proof);
+        }
+        let mut additional_proofs = Vec::new();
+        for proof in frames.iter().flat_map(|frame| &frame.proofs) {
             if proof
                 .grant
                 .as_ref()
@@ -209,12 +311,16 @@ impl Replica {
                 .hashes
                 .iter()
                 .any(|hash| received.contains(hash))
-                && !proofs.contains(proof)
             {
+                let matching = proofs.entry(&proof.signed.signature).or_default();
+                if matching.contains(&proof) {
+                    continue;
+                }
                 if self.awaiting_authority_history {
                     verify_workspace_change_signature(proof, &self.snapshot.workspace_id)?;
                 }
-                proofs.push(proof.clone());
+                matching.push(proof);
+                additional_proofs.push(proof.clone());
             }
         }
         self.snapshot.document = raw.save();
@@ -222,20 +328,20 @@ impl Replica {
             .values()
             .map(|change| change.raw_bytes().to_vec())
             .collect();
-        self.proofs = proofs;
+        self.proofs.extend(additional_proofs);
         let plan = self.evaluate(app, archive, now_ms)?;
+        let decisions: BTreeMap<_, _> = plan
+            .decisions
+            .iter()
+            .map(|decision| (decision.hash.as_str(), &decision.status))
+            .collect();
         for hash in new_hashes {
             let has_proof = || {
                 self.proofs
                     .iter()
                     .any(|proof| proof.signed.payload.hashes.contains(&hash))
             };
-            match plan
-                .decisions
-                .iter()
-                .find(|decision| decision.hash == hash)
-                .map(|decision| &decision.status)
-            {
+            match decisions.get(hash.as_str()).copied() {
                 Some(CausalAdmissionStatus::Admitted { .. }) => (),
                 Some(CausalAdmissionStatus::Pending { .. }) if has_proof() => (),
                 None if self.awaiting_authority_history && has_proof() => (),
@@ -291,4 +397,24 @@ impl Replica {
         self.admitted.clone_from(&plan.authorized_document);
         Ok(plan)
     }
+}
+
+fn decode_changes(bytes: &[Vec<u8>]) -> Result<Vec<Change>, String> {
+    bytes
+        .iter()
+        .map(|bytes| Change::try_from(bytes.as_slice()).map_err(|error| error.to_string()))
+        .collect()
+}
+
+fn retain_current_changes(
+    bytes: &mut Vec<Vec<u8>>,
+    changes: Vec<Change>,
+    superseded: &BTreeSet<ChangeHash>,
+) {
+    let mut changes = changes.into_iter();
+    bytes.retain(|_| {
+        changes
+            .next()
+            .is_some_and(|change| !superseded.contains(&change.hash()))
+    });
 }

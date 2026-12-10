@@ -418,7 +418,7 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
     }
 
     let (owner, device) = identity(1, 2);
-    let mut config = workspace_config(&owner, &device, false);
+    let mut config = workspace_config(&owner, &device, true);
     let scope = archive_scope(&owner);
     config.archive_authority = Some(scope.clone());
     let initial = snapshot(&owner);
@@ -428,6 +428,7 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
         .submit(&"first".into(), &owner, CommitOptions::default(), NOW_MS)
         .unwrap();
     let before_archive = engine.checkpoint().unwrap();
+    let old_snapshot = engine.state.replica.export().unwrap();
     engine
         .submit(&"original".into(), &owner, CommitOptions::default(), NOW_MS)
         .unwrap();
@@ -543,6 +544,28 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
             NOW_MS,
         )
         .unwrap();
+    assert_eq!(
+        recovered.project_state().unwrap().as_deref(),
+        Some("original")
+    );
+    let obsolete = recovered
+        .scope()
+        .unwrap()
+        .seal(&MirrorRecord::Snapshot {
+            frame: old_snapshot,
+            baselines: vec![],
+        })
+        .unwrap();
+    recovered
+        .dispatch(
+            Event::MirrorObject {
+                sequence: 1,
+                object: obsolete,
+            },
+            NOW_MS,
+        )
+        .unwrap();
+    assert_eq!(recovered.mirror_cursor(), 1);
     assert_eq!(
         recovered.project_state().unwrap().as_deref(),
         Some("original")
