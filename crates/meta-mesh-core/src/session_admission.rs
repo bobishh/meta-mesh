@@ -17,6 +17,28 @@ struct SessionAuthority {
     revoked_devices: HashSet<(String, String)>,
 }
 
+/// Verify signed controls without requiring their document history to be present yet.
+pub fn awaiting_authority_history(
+    snapshot: &WorkspaceWriteAuthorizationSnapshot,
+    now_ms: i128,
+) -> Result<bool, String> {
+    session_authority(snapshot, now_ms)?;
+    let mut document =
+        automerge::AutoCommit::load(&snapshot.document).map_err(|error| error.to_string())?;
+    for head in crate::authorization::owner_boundary_heads(snapshot)
+        .chain(crate::authorization::access_boundary_heads(snapshot))
+        .flatten()
+    {
+        let hash = head
+            .parse()
+            .map_err(|_| "Invalid authority frontier hash")?;
+        if document.get_change_meta_by_hash(&hash).is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Session admission must work while a peer is still missing document heads.
 /// Signed authority records decide current access; change admission separately
 /// checks their exact Automerge ancestry before accepting writes.

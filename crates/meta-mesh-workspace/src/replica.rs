@@ -3,8 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use automerge::{AutoCommit, Change};
 use meta_mesh_core::{
     IncomingWorkspaceChangeAuthorization, WorkspaceWriteAuthorizationSnapshot,
+    authorization::verify_workspace_change_signature,
     causal_admission::{
         CausalAdmissionInput, CausalAdmissionPlan, CausalAdmissionStatus, evaluate_causal_history,
+        validate_evidence_limits,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -51,6 +53,8 @@ pub(crate) struct Replica {
     proofs: Vec<IncomingWorkspaceChangeAuthorization>,
     pending: Vec<Vec<u8>>,
     pub(crate) admitted: Vec<u8>,
+    #[serde(default)]
+    awaiting_authority_history: bool,
 }
 
 impl Replica {
@@ -59,7 +63,7 @@ impl Replica {
     }
 
     pub(crate) fn is_fully_admitted(&self) -> Result<bool, String> {
-        if !self.pending.is_empty() {
+        if self.awaiting_authority_history || !self.pending.is_empty() {
             return Ok(false);
         }
         let mut raw =
@@ -73,7 +77,8 @@ impl Replica {
             snapshot,
             proofs: vec![],
             pending: vec![],
-            admitted: vec![],
+            admitted: AutoCommit::new().save(),
+            awaiting_authority_history: true,
         }
     }
 
@@ -206,6 +211,9 @@ impl Replica {
                 .any(|hash| received.contains(hash))
                 && !proofs.contains(proof)
             {
+                if self.awaiting_authority_history {
+                    verify_workspace_change_signature(proof, &self.snapshot.workspace_id)?;
+                }
                 proofs.push(proof.clone());
             }
         }
@@ -217,6 +225,11 @@ impl Replica {
         self.proofs = proofs;
         let plan = self.evaluate(app, archive, now_ms)?;
         for hash in new_hashes {
+            let has_proof = || {
+                self.proofs
+                    .iter()
+                    .any(|proof| proof.signed.payload.hashes.contains(&hash))
+            };
             match plan
                 .decisions
                 .iter()
@@ -224,14 +237,8 @@ impl Replica {
                 .map(|decision| &decision.status)
             {
                 Some(CausalAdmissionStatus::Admitted { .. }) => (),
-                Some(CausalAdmissionStatus::Pending { .. })
-                    if self
-                        .proofs
-                        .iter()
-                        .any(|proof| proof.signed.payload.hashes.contains(&hash)) =>
-                {
-                    ()
-                }
+                Some(CausalAdmissionStatus::Pending { .. }) if has_proof() => (),
+                None if self.awaiting_authority_history && has_proof() => (),
                 Some(CausalAdmissionStatus::Quarantined { reason }) => return Err(reason.clone()),
                 _ => return Err("Workspace change has no admissible write proof".into()),
             }
@@ -251,6 +258,22 @@ impl Replica {
             pending_change_bytes: self.pending.clone(),
             now_ms: now_ms.into(),
         };
+        // A newly joined replica may have the signed ledger before the journal
+        // reaches its control boundaries. Hold evidence without projecting it.
+        if self.awaiting_authority_history
+            && archive.verified().is_none()
+            && meta_mesh_core::session_admission::awaiting_authority_history(
+                &self.snapshot,
+                now_ms.into(),
+            )?
+        {
+            validate_evidence_limits(&input)?;
+            return Ok(CausalAdmissionPlan {
+                decisions: vec![],
+                verified_authorizations: vec![],
+                authorized_document: self.admitted.clone(),
+            });
+        }
         let plan = if let Some(basis) = archive.verified() {
             let policy_id = app.policy_id();
             basis.admit_tail_with_content(
@@ -264,6 +287,7 @@ impl Replica {
         } else {
             evaluate_causal_history(input, app.admission_content())?
         };
+        self.awaiting_authority_history = false;
         self.admitted.clone_from(&plan.authorized_document);
         Ok(plan)
     }

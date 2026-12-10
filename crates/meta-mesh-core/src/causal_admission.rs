@@ -506,12 +506,8 @@ pub(crate) fn evaluate_tail(
     evaluate_causal_admission_inner(input, Some(trusted_basis_hash), None, content)
 }
 
-fn evaluate_causal_admission_inner(
-    input: CausalAdmissionInput,
-    trusted_basis_hash: Option<&str>,
-    prefix: Option<AdmittedPrefix>,
-    content: &mut dyn AdmissionContent,
-) -> Result<CausalAdmissionPlan, String> {
+/// Bound the evidence a replica may retain even while recovering an authority frontier.
+pub fn validate_evidence_limits(input: &CausalAdmissionInput) -> Result<(), String> {
     if input.records.len() > 20_000 {
         return Err("Too many workspace change authorizations".into());
     }
@@ -533,6 +529,16 @@ fn evaluate_causal_admission_inner(
     if record_bytes.is_none_or(|bytes| bytes > 64 * 1024 * 1024) {
         return Err("Workspace causal authorization evidence exceeds size limit".into());
     }
+    Ok(())
+}
+
+fn evaluate_causal_admission_inner(
+    input: CausalAdmissionInput,
+    trusted_basis_hash: Option<&str>,
+    prefix: Option<AdmittedPrefix>,
+    content: &mut dyn AdmissionContent,
+) -> Result<CausalAdmissionPlan, String> {
+    validate_evidence_limits(&input)?;
     let mut raw = AutoCommit::load(&input.snapshot.document)
         .map_err(|_| "Invalid workspace authority document".to_string())?;
     if let Some(prefix) = &prefix {

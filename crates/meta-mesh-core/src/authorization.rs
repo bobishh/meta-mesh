@@ -364,33 +364,10 @@ pub(crate) fn admit_with_needed_for_causal(
     allow_visitor_candidate: bool,
 ) -> Result<Vec<AuthorizedWorkspaceChange>, String> {
     let payload = &incoming.signed.payload;
-    if payload.kind != "workspace-changes"
-        || payload.version != 1
-        || payload.workspace_id != context.workspace_id
-        || payload.hashes.is_empty()
-        || payload.hashes.len() > MAX_WORKSPACE_CHANGE_AUTHORIZATION_HASHES
-        || payload.hashes.iter().any(|hash| hash.is_empty())
-    {
-        return Err("Invalid workspace change authorization".to_string());
-    }
     if !payload.hashes.iter().any(|hash| needed.contains(hash)) {
         return Err("Workspace change authorization does not cover an incoming change".to_string());
     }
-    let identity = PublicIdentity {
-        person_id: payload.person_id.clone(),
-        public_key: incoming.public_key.clone(),
-        display_name: String::new(),
-    };
-    if public_key_id(&identity.public_key)? != identity.person_id {
-        return Err("Invalid workspace change identity".to_string());
-    }
-    verify_device_signed_envelope(
-        &identity,
-        &payload.device_id,
-        &incoming.certificates,
-        &incoming.signed,
-        DEFAULT_SIGNATURE_DOMAIN,
-    )?;
+    verify_workspace_change_signature(incoming, &context.workspace_id)?;
     let (role, grant_epoch) = if let Some(grant) = incoming.grant.as_ref().filter(|grant| {
         grant
             .payload
@@ -928,24 +905,23 @@ fn validate_snapshot_limits(raw: &WorkspaceWriteAuthorizationSnapshot) -> Result
 }
 
 // Keep signed frontier membership only for hashes the causal evaluator can ask about.
-fn project_authority_boundaries(
+pub(crate) fn owner_boundary_heads(
     raw: &WorkspaceWriteAuthorizationSnapshot,
-    document: &mut AutoCommit,
-    suffix: &HashSet<ChangeHash>,
-    records: &[IncomingWorkspaceChangeAuthorization],
-    needed: &HashSet<&String>,
-) -> DocumentGraph {
-    let owners = raw
-        .ownership_transfers
+) -> impl Iterator<Item = &Vec<String>> {
+    raw.ownership_transfers
         .iter()
         .map(|record| &record.payload.workspace_heads)
         .chain(
             raw.succession_claims
                 .iter()
                 .map(|record| &record.payload.workspace_heads),
-        );
-    let access = raw
-        .revocations
+        )
+}
+
+pub(crate) fn access_boundary_heads(
+    raw: &WorkspaceWriteAuthorizationSnapshot,
+) -> impl Iterator<Item = &Vec<String>> {
+    raw.revocations
         .iter()
         .map(|record| &record.payload.workspace_heads)
         .chain(
@@ -957,10 +933,19 @@ fn project_authority_boundaries(
             raw.departures
                 .iter()
                 .map(|value| &value.record.payload.workspace_heads),
-        );
+        )
+}
+
+fn project_authority_boundaries(
+    raw: &WorkspaceWriteAuthorizationSnapshot,
+    document: &mut AutoCommit,
+    suffix: &HashSet<ChangeHash>,
+    records: &[IncomingWorkspaceChangeAuthorization],
+    needed: &HashSet<&String>,
+) -> DocumentGraph {
     let mut graph = DocumentGraph::new();
     let no_historical_queries = HashSet::new();
-    for head in access
+    for head in access_boundary_heads(raw)
         .filter(|heads| heads.len() <= crate::authority::MAX_WORKSPACE_HEADS)
         .flatten()
         .collect::<HashSet<_>>()
@@ -1001,7 +986,7 @@ fn project_authority_boundaries(
         .filter_map(|hash| hash.parse::<ChangeHash>().ok())
         .filter(|hash| !suffix.contains(hash) && document.get_change_meta_by_hash(hash).is_some())
         .collect();
-    for head in owners
+    for head in owner_boundary_heads(raw)
         .filter(|heads| heads.len() <= crate::authority::MAX_WORKSPACE_HEADS)
         .flatten()
         .collect::<HashSet<_>>()
@@ -1267,6 +1252,38 @@ fn verified_departure_boundaries(
             .push(RevocationBoundary { epoch, hashes });
     }
     Ok(boundaries)
+}
+
+/// Authenticate the author and workspace without admitting the change or its grant.
+pub fn verify_workspace_change_signature(
+    incoming: &IncomingWorkspaceChangeAuthorization,
+    workspace_id: &str,
+) -> Result<(), String> {
+    let payload = &incoming.signed.payload;
+    if payload.kind != "workspace-changes"
+        || payload.version != 1
+        || payload.workspace_id != workspace_id
+        || payload.hashes.is_empty()
+        || payload.hashes.len() > MAX_WORKSPACE_CHANGE_AUTHORIZATION_HASHES
+        || payload.hashes.iter().any(|hash| hash.is_empty())
+    {
+        return Err("Invalid workspace change authorization".to_string());
+    }
+    let identity = PublicIdentity {
+        person_id: payload.person_id.clone(),
+        public_key: incoming.public_key.clone(),
+        display_name: String::new(),
+    };
+    if public_key_id(&identity.public_key)? != identity.person_id {
+        return Err("Invalid workspace change identity".to_string());
+    }
+    verify_device_signed_envelope(
+        &identity,
+        &payload.device_id,
+        &incoming.certificates,
+        &incoming.signed,
+        DEFAULT_SIGNATURE_DOMAIN,
+    )
 }
 
 pub fn verify_device_signed_envelope<T: Serialize>(
