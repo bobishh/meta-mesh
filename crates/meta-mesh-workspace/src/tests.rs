@@ -17,6 +17,83 @@ use serde_json::json;
 use crate::{test_support::*, *};
 
 #[test]
+fn a_device_bootstrapped_from_signed_history_can_seed_another_peer() {
+    let (writer, device) = identity(1, 2);
+    let (reader, reader_device) = member(&writer, 3, 4, "visitor");
+    let config = workspace_config(&writer, &device, false);
+    let mut origin = WorkspaceEngine::new(
+        TextAuthority::<0>,
+        config.clone(),
+        snapshot(&writer),
+        NOW_MS,
+    )
+    .unwrap();
+    origin
+        .submit(
+            &"retained".into(),
+            &writer,
+            CommitOptions::default(),
+            NOW_MS,
+        )
+        .unwrap();
+    let replica = &origin.state.replica;
+    let joined = WorkspaceEngine::import_signed_history(
+        TextAuthority::<0>,
+        config,
+        replica.snapshot.clone(),
+        replica.retained_proofs().to_vec(),
+        NOW_MS,
+    )
+    .unwrap();
+    let next = joined
+        .peer_batch(
+            "reader",
+            handshake(&reader, &reader_device, "reader", "tab"),
+            None,
+            NOW_MS,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.frame.changes.len(), 1);
+    assert_eq!(joined.project_state().unwrap().as_deref(), Some("retained"));
+}
+
+#[test]
+fn a_fresh_peer_can_pull_a_durable_batch_only_at_its_signed_endpoint() {
+    let (writer, writer_device) = identity(1, 2);
+    let (reader, reader_device) = member(&writer, 3, 4, "visitor");
+    let mut origin = WorkspaceEngine::new(
+        TextAuthority::<0>,
+        workspace_config(&writer, &writer_device, false),
+        snapshot(&writer),
+        NOW_MS,
+    )
+    .unwrap();
+    origin
+        .submit(&"offline".into(), &writer, CommitOptions::default(), NOW_MS)
+        .unwrap();
+    let peer = handshake(&reader, &reader_device, "reader", "tab");
+    assert!(
+        origin
+            .peer_batch("other", peer.clone(), None, NOW_MS)
+            .is_err()
+    );
+    let before = origin.checkpoint().unwrap();
+    let batch = origin
+        .peer_batch("reader", peer.clone(), None, NOW_MS)
+        .unwrap()
+        .unwrap();
+    assert_eq!(batch.id, batch.frame.id().unwrap());
+    assert!(
+        origin
+            .peer_batch("reader", peer, Some(&batch.id), NOW_MS)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(origin.checkpoint().unwrap(), before);
+}
+
+#[test]
 fn offline_delivery_survives_restart_and_a_durable_ack_covers_both_tab_routes() {
     let (writer, writer_device) = identity(1, 2);
     let (reader, reader_device) = member(&writer, 3, 4, "visitor");
@@ -105,7 +182,7 @@ fn offline_delivery_survives_restart_and_a_durable_ack_covers_both_tab_routes() 
 }
 
 #[test]
-fn retry_keeps_the_inventory_cursor_bound_to_the_prepared_upload() {
+fn retry_preserves_the_prepared_upload_until_rusty_rejects_its_checkpoint() {
     let (owner, device) = identity(1, 2);
     let config = workspace_config(&owner, &device, true);
     let mut origin =
@@ -114,6 +191,12 @@ fn retry_keeps_the_inventory_cursor_bound_to_the_prepared_upload() {
     origin
         .submit(&"offline".into(), &owner, CommitOptions::default(), NOW_MS)
         .unwrap();
+    let mut document = AutoCommit::load(origin.admitted_document()).unwrap();
+    let hashes: Vec<_> = document
+        .get_heads()
+        .into_iter()
+        .map(|hash| hash.to_string())
+        .collect();
     origin.state.mirror.cursor = 8;
     let mut origin = WorkspaceEngine::restore(
         TextAuthority::<0>,
@@ -129,10 +212,35 @@ fn retry_keeps_the_inventory_cursor_bound_to_the_prepared_upload() {
             Effect::Inventory { after: 8 },
             Effect::PutObject {
                 observed_sequence: 3,
+                change_hashes,
                 ..
             }
-        ]
+        ] if change_hashes == &hashes
     ));
+    let Effect::PutObject { id, object, .. } = &effects[1] else {
+        panic!("Expected a pending workspace upload");
+    };
+    origin
+        .dispatch(Event::MirrorWriteRejected { id: id.clone() }, NOW_MS)
+        .unwrap();
+    assert_eq!(
+        origin.dispatch(Event::Tick, NOW_MS).unwrap(),
+        [Effect::Inventory { after: 8 }]
+    );
+    origin
+        .dispatch(
+            Event::MirrorInventory {
+                after: 8,
+                entries: vec![],
+            },
+            NOW_MS,
+        )
+        .unwrap();
+    assert!(
+        matches!(origin.dispatch(Event::Tick, NOW_MS).unwrap().as_slice(),
+        [Effect::PutObject { id: retry_id, object: retry_object, observed_sequence: 8, change_hashes, .. }]
+            if retry_id == id && retry_object == object && change_hashes == &hashes)
+    );
 }
 
 #[test]
@@ -317,6 +425,10 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
     let mut engine =
         WorkspaceEngine::new(TextAuthority::<0>, config.clone(), initial.clone(), NOW_MS).unwrap();
     engine
+        .submit(&"first".into(), &owner, CommitOptions::default(), NOW_MS)
+        .unwrap();
+    let before_archive = engine.checkpoint().unwrap();
+    engine
         .submit(&"original".into(), &owner, CommitOptions::default(), NOW_MS)
         .unwrap();
     let source = CausalAdmissionInput {
@@ -372,6 +484,41 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
         document: rebase.document().to_vec(),
         objects: objects.0,
     };
+    let mut stale =
+        WorkspaceEngine::restore(TextAuthority::<0>, config.clone(), &before_archive, NOW_MS)
+            .unwrap();
+    let line = Event::HistoryLineage {
+        baselines: vec![baseline.clone()],
+    };
+    stale.dispatch(line.clone(), NOW_MS).unwrap();
+    assert_eq!(stale.project_state().unwrap().as_deref(), Some("original"));
+    assert!(stale.dispatch(line, NOW_MS).unwrap().is_empty());
+
+    let mut divergent =
+        WorkspaceEngine::restore(TextAuthority::<0>, config.clone(), &before_archive, NOW_MS)
+            .unwrap();
+    divergent
+        .submit(
+            &"offline branch".into(),
+            &owner,
+            CommitOptions::default(),
+            NOW_MS,
+        )
+        .unwrap();
+    assert!(
+        divergent
+            .dispatch(
+                Event::HistoryLineage {
+                    baselines: vec![baseline.clone()]
+                },
+                NOW_MS
+            )
+            .is_err()
+    );
+    assert_eq!(
+        divergent.project_state().unwrap().as_deref(),
+        Some("offline branch")
+    );
 
     let mut recovered =
         WorkspaceEngine::new(TextAuthority::<0>, config.clone(), initial, NOW_MS).unwrap();
@@ -380,8 +527,8 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
     assert!(
         recovered
             .dispatch(
-                Event::HistoryBaseline {
-                    baseline: incomplete
+                Event::HistoryLineage {
+                    baselines: vec![incomplete]
                 },
                 NOW_MS
             )
@@ -389,7 +536,12 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
     );
     assert_eq!(recovered.project_state().unwrap(), None);
     recovered
-        .dispatch(Event::HistoryBaseline { baseline }, NOW_MS)
+        .dispatch(
+            Event::HistoryLineage {
+                baselines: vec![baseline],
+            },
+            NOW_MS,
+        )
         .unwrap();
     assert_eq!(
         recovered.project_state().unwrap().as_deref(),

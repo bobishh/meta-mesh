@@ -287,7 +287,7 @@ export type RustMeshScopeRuntime = {
   resetDocument(): void
   completeSavedReceive(persisted: boolean): RustMeshScopeDocumentCompletion
   publishFrame(document: Uint8Array, proof: unknown): Uint8Array | number[] | undefined
-  preparePublish(document: Uint8Array, proof: unknown, authorization: unknown, chat: unknown, mesh: unknown): {
+  preparePublish(document: Uint8Array, proof: unknown, authorization: unknown, chat: unknown, mesh: unknown, controlOnly?: boolean): {
     documentFrame?: Uint8Array | number[]
     controlSnapshot: Uint8Array | number[]
     controlFrames: Array<Uint8Array | number[]>

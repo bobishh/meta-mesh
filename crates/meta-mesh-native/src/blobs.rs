@@ -28,6 +28,13 @@ impl DiskBlobStore {
         Self { store }
     }
 
+    pub(crate) async fn contains(&self, descriptor: &BlobDescriptor) -> Result<bool, BlobError> {
+        let hash = Hash::from(descriptor.validate()?);
+        Ok(
+            matches!(self.store.status(hash).await?, BlobStatus::Complete { size } if size == descriptor.size),
+        )
+    }
+
     /// Read verified bytes with at most one 256 KiB range collected at a time.
     pub async fn read_range(
         &self,

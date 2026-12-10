@@ -10,7 +10,7 @@ import { BLOB_CHUNK_BYTES, normalizeName, normalizeMediaType, validateBlobDescri
 export { BLOB_CHUNK_BYTES, isValidBlobId, validateBlobDescriptor, createBlobDescriptorFromId,
   computeBlobChunkPlan, type BlobDescriptor } from "./descriptor"
 export type { BlobReader, BlobStorage } from "./reader"
-export { OpfsBlobCache } from "./opfsCache"
+export { OpfsBlobCache, OpfsBlobStore } from "./opfsCache"
 export { RustyBlobReader, RustyBlobStore, type RustyBlobObjects } from "./rustyReader"
 export { deriveRustyBlobChunk, deriveBaoObjectId, encryptBlobChunk, decryptBlobChunk } from "./rustyChunk"
 export * from "./rangeTransfer"

@@ -1,5 +1,8 @@
 //! Product-owned commands, admission rules, and projections.
-use crate::{causal_admission::AdmissionContent, history_preparation::HistoryPolicyVersions};
+use crate::{
+    blob::BlobDescriptor, causal_admission::AdmissionContent,
+    history_preparation::HistoryPolicyVersions,
+};
 
 pub trait AppAuthority {
     type Command;
@@ -36,6 +39,14 @@ pub trait AppAuthority {
     }
 
     fn project_state(&self, admitted_document: &[u8]) -> Result<Self::State, Self::Error>;
+
+    /// Products that store file references declare their inventory from the admitted document.
+    fn referenced_blobs(
+        &self,
+        _admitted_document: &[u8],
+    ) -> Result<Option<Vec<BlobDescriptor>>, Self::Error> {
+        Ok(None)
+    }
 
     fn public_projection(
         &self,

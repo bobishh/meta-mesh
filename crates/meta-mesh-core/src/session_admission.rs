@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    WorkspaceAuthority, WorkspaceRole, WorkspaceWriteAuthorizationSnapshot,
+    SignedEnvelope, WorkspaceAuthority, WorkspaceRole, WorkspaceWriteAuthorizationSnapshot,
     authorization::{validate_authority, verified_ownership_chain},
+    blob::{BlobDescriptor, range::BlobRange},
     member::VerifyWorkspaceMemberOptions,
     validate_mesh_handshake, verify_workspace_member_bundle,
 };
@@ -197,6 +198,35 @@ pub fn admit_mesh_peer(
     remote_endpoint: &str,
     now_ms: i128,
 ) -> Result<MeshPeerAdmission, String> {
+    admit_mesh_peer_identity(handshake, snapshot, remote_endpoint, now_ms).map(|(peer, _)| peer)
+}
+
+pub fn admit_mesh_blob_range(
+    handshake: Value,
+    snapshot: &WorkspaceWriteAuthorizationSnapshot,
+    remote_endpoint: &str,
+    now_ms: i128,
+    descriptor: &BlobDescriptor,
+    signed: &SignedEnvelope<BlobRange>,
+) -> Result<std::ops::Range<u64>, String> {
+    let (peer, key) = admit_mesh_peer_identity(handshake, snapshot, remote_endpoint, now_ms)?;
+    BlobRange::verify(
+        signed,
+        descriptor,
+        &peer.workspace_id,
+        &peer.person_id,
+        &peer.device_id,
+        &key,
+        now_ms,
+    )
+}
+
+fn admit_mesh_peer_identity(
+    handshake: Value,
+    snapshot: &WorkspaceWriteAuthorizationSnapshot,
+    remote_endpoint: &str,
+    now_ms: i128,
+) -> Result<(MeshPeerAdmission, String), String> {
     if remote_endpoint.is_empty() {
         return Err("Missing mesh transport endpoint".into());
     }
@@ -241,14 +271,17 @@ pub fn admit_mesh_peer(
             return Err("Mesh peer access is revoked".into());
         }
     }
-    Ok(MeshPeerAdmission {
-        workspace_id: snapshot.workspace_id.clone(),
-        person_id: verified.payload.person_id,
-        device_id: verified.payload.device_id,
-        endpoint: verified.payload.endpoint,
-        instance_id: verified.payload.instance_id,
-        role: verified.role,
-    })
+    Ok((
+        MeshPeerAdmission {
+            workspace_id: snapshot.workspace_id.clone(),
+            person_id: verified.payload.person_id,
+            device_id: verified.payload.device_id,
+            endpoint: verified.payload.endpoint,
+            instance_id: verified.payload.instance_id,
+            role: verified.role,
+        },
+        verified.device_public_key,
+    ))
 }
 
 #[cfg(test)]
@@ -370,6 +403,64 @@ mod tests {
             departures: vec![],
         };
         (handshake, snapshot, owner, editor_device_id)
+    }
+
+    #[test]
+    fn signed_blob_range_is_bound_to_the_admitted_device_and_exact_bytes() {
+        use crate::blob::{BlobDescriptor, range::BlobRange};
+
+        let (handshake, snapshot, _, device) = signed_editor("workspace");
+        let person = handshake["peer"]["advertisement"]["payload"]["personId"]
+            .as_str()
+            .unwrap();
+        let descriptor =
+            BlobDescriptor::from_bytes(b"attachment", "file".into(), "text/plain".into()).unwrap();
+        let mut signed = BlobRange::sign(
+            &[4; 32],
+            "request",
+            "workspace",
+            person,
+            &device,
+            &descriptor,
+            1..5,
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            admit_mesh_blob_range(
+                handshake.clone(),
+                &snapshot,
+                "remote-endpoint",
+                0,
+                &descriptor,
+                &signed
+            )
+            .unwrap(),
+            1..5
+        );
+        assert!(
+            admit_mesh_blob_range(
+                handshake.clone(),
+                &snapshot,
+                "other-endpoint",
+                0,
+                &descriptor,
+                &signed
+            )
+            .is_err()
+        );
+        signed.payload.offset = 2;
+        assert!(
+            admit_mesh_blob_range(
+                handshake,
+                &snapshot,
+                "remote-endpoint",
+                0,
+                &descriptor,
+                &signed
+            )
+            .is_err()
+        );
     }
 
     #[test]

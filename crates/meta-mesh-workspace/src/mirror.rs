@@ -19,6 +19,8 @@ pub struct MirrorScope {
     pub scope_id: String,
     pub key_epoch: u64,
     pub key: [u8; 32],
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub history: BTreeMap<u64, Vec<[u8; 32]>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,23 +55,27 @@ impl MirrorScope {
                 .scope_id
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+            || self.history.len() > 256
+            || self.history.iter().any(|(epoch, keys)| {
+                *epoch == 0 || *epoch >= self.key_epoch || keys.is_empty() || keys.len() > 32
+            })
         {
             return Err("Invalid workspace mirror scope".into());
         }
         Ok(())
     }
 
-    fn key(&self) -> [u8; 32] {
-        let binding = format!("{}\0{}", self.scope_id, self.key_epoch);
+    fn key(&self, epoch: u64, key: &[u8; 32]) -> [u8; 32] {
+        let binding = format!("{}\0{}", self.scope_id, epoch);
         *blake3::keyed_hash(
-            &self.key,
+            key,
             format!("meta-mesh/workspace-mirror/key/v1\0{binding}").as_bytes(),
         )
         .as_bytes()
     }
 
-    fn binding(&self) -> String {
-        format!("RUSTY/2/object\0{}\0{}", self.scope_id, self.key_epoch)
+    fn binding(&self, epoch: u64) -> String {
+        format!("RUSTY/2/object\0{}\0{}", self.scope_id, epoch)
     }
 
     pub(crate) fn seal(&self, record: &MirrorRecord) -> Result<BlindObject, String> {
@@ -77,15 +83,16 @@ impl MirrorScope {
         if bytes.len() > 16 * 1024 * 1024 - 16 {
             return Err("Workspace mirror record exceeds Rusty object limit".into());
         }
-        let nonce_key = blake3::derive_key("meta-mesh/workspace-mirror/nonce/v1", &self.key());
+        let key = self.key(self.key_epoch, &self.key);
+        let nonce_key = blake3::derive_key("meta-mesh/workspace-mirror/nonce/v1", &key);
         let hash = blake3::keyed_hash(&nonce_key, &bytes);
         let nonce = &hash.as_bytes()[..12];
-        let ciphertext = Aes256Gcm::new((&self.key()).into())
+        let ciphertext = Aes256Gcm::new((&key).into())
             .encrypt(
                 Nonce::from_slice(nonce),
                 Payload {
                     msg: &bytes,
-                    aad: self.binding().as_bytes(),
+                    aad: self.binding(self.key_epoch).as_bytes(),
                 },
             )
             .map_err(|_| "Cannot encrypt workspace mirror object")?;
@@ -101,7 +108,6 @@ impl MirrorScope {
     pub(crate) fn open(&self, object: BlindObject) -> Result<MirrorRecord, String> {
         if object.version != 1
             || object.scope_id != self.scope_id
-            || object.key_epoch != self.key_epoch
             || object.ciphertext.len() > (16_usize * 1024 * 1024).div_ceil(3) * 4
         {
             return Err("Wrong workspace mirror object scope or size".into());
@@ -115,15 +121,29 @@ impl MirrorScope {
         let ciphertext = BASE64
             .decode(&object.ciphertext)
             .map_err(|_| "Invalid workspace ciphertext")?;
-        let bytes = Aes256Gcm::new((&self.key()).into())
-            .decrypt(
-                Nonce::from_slice(&nonce),
-                Payload {
-                    msg: &ciphertext,
-                    aad: self.binding().as_bytes(),
-                },
-            )
-            .map_err(|_| "Invalid workspace mirror authentication tag")?;
+        let keys = if object.key_epoch == self.key_epoch {
+            std::slice::from_ref(&self.key)
+        } else {
+            self.history
+                .get(&object.key_epoch)
+                .map(Vec::as_slice)
+                .ok_or("Workspace mirror key epoch is unavailable")?
+        };
+        let binding = self.binding(object.key_epoch);
+        let bytes = keys
+            .iter()
+            .find_map(|key| {
+                Aes256Gcm::new((&self.key(object.key_epoch, key)).into())
+                    .decrypt(
+                        Nonce::from_slice(&nonce),
+                        Payload {
+                            msg: &ciphertext,
+                            aad: binding.as_bytes(),
+                        },
+                    )
+                    .ok()
+            })
+            .ok_or("Invalid workspace mirror authentication tag")?;
         serde_json::from_slice(&bytes).map_err(|error| error.to_string())
     }
 }
@@ -135,6 +155,8 @@ pub(crate) struct Mirror {
     pub(crate) uploaded: BTreeSet<String>,
     pub(crate) waiting: BTreeMap<u64, BTreeSet<String>>,
     pub(crate) upload_blobs: BTreeMap<String, BlobUpload>,
+    #[serde(default)]
+    pub(crate) uploaded_blobs: BTreeSet<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -144,6 +166,10 @@ pub(crate) struct MirrorUpload {
     pub(crate) object: BlindObject,
     #[serde(default)]
     pub(crate) observed_sequence: u64,
+    #[serde(default)]
+    pub(crate) change_hashes: Vec<String>,
+    #[serde(default)]
+    pub(crate) refresh_required: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -184,6 +210,7 @@ impl Mirror {
                 upload.next += 1;
                 if upload.next == chunk_count(upload.descriptor.size) {
                     self.upload_blobs.remove(blob_id);
+                    self.uploaded_blobs.insert(blob_id.to_owned());
                 }
             }
         }

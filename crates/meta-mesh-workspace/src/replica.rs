@@ -32,6 +32,17 @@ impl Changes {
         }
         Ok(blake3::hash(&bytes).to_hex().to_string())
     }
+
+    pub(crate) fn change_hashes(&self) -> Result<Vec<String>, String> {
+        self.changes
+            .iter()
+            .map(|bytes| {
+                Change::try_from(bytes.as_slice())
+                    .map(|change| change.hash().to_string())
+                    .map_err(|error| error.to_string())
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -43,6 +54,20 @@ pub(crate) struct Replica {
 }
 
 impl Replica {
+    pub(crate) fn retained_proofs(&self) -> &[IncomingWorkspaceChangeAuthorization] {
+        &self.proofs
+    }
+
+    pub(crate) fn is_fully_admitted(&self) -> Result<bool, String> {
+        if !self.pending.is_empty() {
+            return Ok(false);
+        }
+        let mut raw =
+            AutoCommit::load(&self.snapshot.document).map_err(|error| error.to_string())?;
+        let mut admitted = AutoCommit::load(&self.admitted).map_err(|error| error.to_string())?;
+        Ok(raw.get_heads() == admitted.get_heads())
+    }
+
     pub(crate) fn new(snapshot: WorkspaceWriteAuthorizationSnapshot) -> Self {
         Self {
             snapshot,
@@ -56,12 +81,13 @@ impl Replica {
         &mut self,
         proofs: Vec<IncomingWorkspaceChangeAuthorization>,
         app: &mut A,
+        archive: &Archive,
         now_ms: u64,
     ) -> Result<(), String> {
         let mut source =
             AutoCommit::load(&self.snapshot.document).map_err(|error| error.to_string())?;
         self.proofs = proofs;
-        let plan = self.evaluate(app, &Archive::default(), now_ms)?;
+        let plan = self.evaluate(app, archive, now_ms)?;
         let mut admitted =
             AutoCommit::load(&plan.authorized_document).map_err(|error| error.to_string())?;
         if source.get_heads() != admitted.get_heads()
@@ -74,6 +100,29 @@ impl Replica {
         }
         self.proofs = plan.verified_authorizations;
         Ok(())
+    }
+
+    pub(crate) fn signed_frames(&self) -> Result<Vec<Changes>, String> {
+        let mut document = AutoCommit::load(&self.admitted).map_err(|error| error.to_string())?;
+        let mut proofs_by_hash = BTreeMap::<_, Vec<_>>::new();
+        for proof in &self.proofs {
+            for hash in &proof.signed.payload.hashes {
+                proofs_by_hash.entry(hash.as_str()).or_default().push(proof);
+            }
+        }
+        Ok(document
+            .get_changes(&[])
+            .iter()
+            .filter_map(|change| {
+                let hash = change.hash().to_string();
+                let proofs = proofs_by_hash.get(hash.as_str())?;
+                Some(Changes {
+                    changes: vec![change.raw_bytes().to_vec()],
+                    proofs: proofs.iter().copied().cloned().collect(),
+                    ..Changes::default()
+                })
+            })
+            .collect())
     }
 
     pub(crate) fn export(&self) -> Result<Changes, String> {

@@ -100,12 +100,45 @@ fn verify_peer_history_baseline(
             return Err("Peer archive source reference exceeds its signed bounds".into());
         }
     }
-    for hash in &payload.source_heads {
+    verify_frontier_records(&received, &payload.source_heads, &mut source)?;
+    source.ensure_current()?;
+    Ok(received)
+}
+
+/// Check that the signed archive retains the receiver's current frontier.
+/// A compact baseline may cover a device that missed the latest source changes.
+pub fn verify_peer_history_frontier(
+    basis: &VerifiedReceivedHistoryBaseline,
+    heads: &[String],
+    reader: &mut impl HistoryArchivePlaintextReader,
+) -> Result<(), String> {
+    if heads.len() > 256
+        || heads
+            .iter()
+            .any(|head| head.len() != 64 || !head.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Err("Workspace archive source frontier is invalid".into());
+    }
+    reader.ensure_current()?;
+    let mut plaintext = PlaintextSource { reader };
+    let mut source = BoundedSource::new(&mut plaintext, 64 * 1024 * 1024, 16_384);
+    verify_frontier_records(basis, heads, &mut source)?;
+    source.ensure_current()
+}
+
+fn verify_frontier_records(
+    basis: &VerifiedReceivedHistoryBaseline,
+    heads: &[String],
+    source: &mut impl HistoryArchiveSource,
+) -> Result<(), String> {
+    let payload = &basis.envelope().payload;
+    let catalogue = &payload.archive;
+    for hash in heads {
         let raw = index_record(
             &catalogue.context,
             &catalogue.root,
             &format!("change/{hash}"),
-            &mut source,
+            source,
         )?;
         let record: HistoryCapturedChange =
             serde_json::from_slice(&raw).map_err(|_| "Invalid peer source frontier record")?;
@@ -122,6 +155,5 @@ fn verify_peer_history_baseline(
             return Err("Peer archive does not cover the signed original source frontier".into());
         }
     }
-    source.ensure_current()?;
-    Ok(received)
+    Ok(())
 }

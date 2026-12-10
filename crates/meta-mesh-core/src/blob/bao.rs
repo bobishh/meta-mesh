@@ -14,6 +14,7 @@ use bao_tree::{
 use super::{BLOB_CHUNK_BYTES, BlobDescriptor, chunk_plaintext_len};
 
 const BLOCK_SIZE: BlockSize = BlockSize::from_chunk_log(8);
+pub const PEER_BLOCK_SIZE: BlockSize = BlockSize::from_chunk_log(4);
 
 pub fn create_outboard(data: &[u8]) -> PreOrderMemOutboard {
     PreOrderMemOutboard::create(data, BLOCK_SIZE)
@@ -88,6 +89,41 @@ pub fn decode_chunk(
     encoded: &[u8],
 ) -> Result<Vec<u8>, String> {
     decode_chunk_with_block_size(descriptor, index, encoded, BLOCK_SIZE)
+}
+
+pub fn decode_peer_chunk(
+    descriptor: &BlobDescriptor,
+    index: u64,
+    encoded: &[u8],
+) -> Result<Vec<u8>, String> {
+    decode_chunk_with_block_size(descriptor, index, encoded, PEER_BLOCK_SIZE)
+}
+
+pub fn encode_peer_chunk(
+    descriptor: &BlobDescriptor,
+    index: u64,
+    plaintext: &[u8],
+    outboard_data: &[u8],
+) -> Result<Vec<u8>, String> {
+    let (start, len, ranges) = chunk_range(descriptor, index)?;
+    let tree = BaoTree::new(descriptor.size, PEER_BLOCK_SIZE);
+    if plaintext.len() != len || outboard_data.len() as u64 != tree.outboard_size() {
+        return Err("Invalid Bao plaintext or outboard length".into());
+    }
+    let outboard = PreOrderMemOutboard {
+        tree,
+        root: descriptor.validate()?,
+        data: outboard_data,
+    };
+    let mut encoded = Vec::new();
+    encode_ranges_validated(
+        ChunkAt { start, plaintext },
+        outboard,
+        &ranges,
+        &mut encoded,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(encoded)
 }
 
 /// Verify a range encoded by a Bao store with its own configured block size.

@@ -21,6 +21,7 @@ export type MeshScopeTiming = {
 }
 
 export type MeshScopeHost = {
+  documentSyncAllowed?(): boolean
   readDocument(): Promise<Uint8Array>
   readAuthorization?(document: Uint8Array): Promise<unknown>
   readChat?(known: Set<string>): Promise<unknown>
@@ -114,13 +115,14 @@ export class BrowserMeshScopeSync {
       const startedAt = now()
       try {
       if (this.closing) return false
-      const document = await this.host.readDocument()
-      const proof = this.host.readAuthorization ? await this.host.readAuthorization(document) : undefined
+      const controlOnly = this.host.documentSyncAllowed?.() === false
+      const document = controlOnly ? new Uint8Array() : await this.host.readDocument()
+      const proof = controlOnly ? undefined : await this.host.readAuthorization?.(document)
       const nextKnownChat = new Set(this.knownChat)
       const chat = this.host.readChat ? await this.host.readChat(nextKnownChat) : undefined
       const mesh = this.host.readMesh ? await this.host.readMesh() : undefined
       if (this.closing) return false
-      const plan = await this.runtime.preparePublish(document, proof, proof, chat, mesh)
+      const plan = await this.runtime.preparePublish(document, proof, proof, chat, mesh, controlOnly)
       let allFramesSent = false
       try {
         if (plan.documentFrame && !await sendFrame(toBytes(plan.documentFrame), "document")) return false
@@ -145,7 +147,7 @@ export class BrowserMeshScopeSync {
       this.reportTiming("reconcile", "queue-wait", enqueuedAt, operationId)
       const startedAt = now()
       try {
-      if (this.closing) return false
+      if (this.closing || this.host.documentSyncAllowed?.() === false) return false
       const document = await this.host.readDocument()
       const proof = this.host.readAuthorization ? await this.host.readAuthorization(document) : undefined
       if (this.closing) return false
@@ -160,6 +162,10 @@ export class BrowserMeshScopeSync {
   private async apply(stream: MeshScopeStream, frame: Uint8Array, effect: RustMeshScopeFrameEffect): Promise<void> {
     switch (effect.kind) {
       case "proofSource": {
+        if (this.host.documentSyncAllowed?.() === false) {
+          await stream.closeSend()
+          return
+        }
         const cached = await this.runtime.provideCachedProofPage(toBytes(effect.payload))
         if (cached) { await stream.send(toBytes(cached)); await stream.closeSend(); return }
         const document = await this.host.readDocument()
@@ -195,6 +201,11 @@ export class BrowserMeshScopeSync {
         return this.apply(stream, frame, await this.runtime.continueProofReceive())
       }
       case "needDocument": {
+        if (this.host.documentSyncAllowed?.() === false) {
+          await this.runtime.rejectDocumentReceive()
+          await stream.closeSend()
+          return
+        }
         let pending = true
         try {
           const document = await this.host.readDocument()
@@ -268,6 +279,11 @@ export class BrowserMeshScopeSync {
         return
       case "documentReceive": {
         this.clearProofTimer()
+        if (this.host.documentSyncAllowed?.() === false) {
+          await this.runtime.rejectDocumentReceive()
+          await stream.closeSend()
+          return
+        }
         try {
           const persisted = !effect.shouldPersist || (await this.host.persistDocument(toBytes(effect.document), effect.proof)) !== false
           const completion = await this.runtime.completeDocumentReceive(persisted)
@@ -291,6 +307,7 @@ export class BrowserMeshScopeSync {
 
   private async applyControl(action: string, control: { authorization?: unknown; chat?: unknown; mesh?: unknown }): Promise<void> {
     if (action === "mergeAuthorization") {
+      if (this.host.documentSyncAllowed?.() === false) return
       if (!this.host.mergeAuthorization) throw new Error("Unsupported mesh authorization control")
       await this.host.mergeAuthorization(control.authorization)
       await this.runtime.resetDocument()

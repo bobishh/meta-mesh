@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 pub mod bao;
+pub mod range;
 
 pub const BLOB_CHUNK_BYTES: usize = 262_144;
 const CHUNK_BYTES: u64 = BLOB_CHUNK_BYTES as u64;

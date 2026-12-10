@@ -19,6 +19,7 @@ blake3 = "1.8"
 bao-tree = "0.16"
 tempfile = "3"
 futures-lite = "2"
+futures-util = "0.3"
 iroh = "1.2.0"
 iroh-gossip = { version = "0.101.0", features = ["net"] }
 iroh-blobs = "0.103.0"

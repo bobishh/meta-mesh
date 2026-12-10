@@ -134,24 +134,27 @@ impl Delivery {
             {
                 continue;
             }
-            let next = self.journal.iter().find(|(id, _)| {
-                !self
-                    .confirmed
-                    .get(&device)
-                    .is_some_and(|acks| acks.contains(*id))
-            });
-            if let Some((id, changes)) = next {
+            if let Some(effect) = self.next_send(&device, &endpoint) {
                 self.retry_at
-                    .insert(device.clone(), now_ms.saturating_add(RETRY_MS));
-                effects.push(Effect::SendPeer {
-                    device: device.clone(),
-                    endpoint,
-                    id: id.clone(),
-                    frame: changes.clone(),
-                });
+                    .insert(device, now_ms.saturating_add(RETRY_MS));
+                effects.push(effect);
             }
         }
         effects
+    }
+
+    pub(crate) fn next_send(&self, device: &str, endpoint: &str) -> Option<Effect> {
+        let confirmed = self.confirmed.get(device);
+        let (id, frame) = self
+            .journal
+            .iter()
+            .find(|(id, _)| !confirmed.is_some_and(|acks| acks.contains(*id)))?;
+        Some(Effect::SendPeer {
+            device: device.into(),
+            endpoint: endpoint.into(),
+            id: id.clone(),
+            frame: frame.clone(),
+        })
     }
 
     pub(crate) fn has_confirmation(&self, id: &str) -> bool {

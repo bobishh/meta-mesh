@@ -80,6 +80,8 @@ async fn prove<A>(
             [94; 32],
         )
         .unwrap()
+        .with_peer_blob_signing_key(identity.device_seed)
+        .unwrap()
     };
     let author = maker(&writer, &writer_device, writer_node.clone(), "writer");
     let keeper = Keeper::new(maker(
@@ -149,12 +151,10 @@ async fn prove<A>(
     let writer_inbox = writer_node.rpc_inbox();
     let (cached, ()) = tokio::time::timeout(Duration::from_secs(20), async {
         tokio::join!(keeper.replica().cache_blob(descriptor.clone()), async {
-            for _ in 0..meta_mesh_core::blob::chunk_count(descriptor.size) {
-                author
-                    .handle_rpc(writer_inbox.receive().await.unwrap())
-                    .await
-                    .unwrap();
-            }
+            author
+                .handle_rpc(writer_inbox.receive().await.unwrap())
+                .await
+                .unwrap();
         })
     })
     .await

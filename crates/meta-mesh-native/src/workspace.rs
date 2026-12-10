@@ -2,6 +2,7 @@ use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
     future::Future,
+    ops::Range,
     path::Path,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -14,21 +15,30 @@ use aes_gcm::{
 use automerge::transaction::CommitOptions;
 use bytes::Bytes;
 use futures_lite::{Stream, StreamExt, stream};
+use futures_util::stream::FuturesUnordered;
 use iroh::EndpointAddr;
 use meta_mesh_core::{
-    IncomingWorkspaceChangeAuthorization, WorkspaceWriteAuthorizationSnapshot,
-    blob::{BLOB_CHUNK_BYTES, BlobDescriptor, chunk_index},
+    IncomingWorkspaceChangeAuthorization, MAX_TRANSFER_DEADLINE_MS, SignedEnvelope,
+    WorkspaceWriteAuthorizationSnapshot,
+    blob::{
+        BLOB_CHUNK_BYTES, BlobDescriptor,
+        bao::decode_peer_chunk,
+        chunk_index,
+        range::{BlobRange, encode_proof_frame},
+    },
+    public_key_from_seed, public_key_id,
 };
 use meta_mesh_workspace::{
-    AppAuthority, Changes, Effect, Event, Participant, WorkspaceConfig, WorkspaceEngine,
+    AppAuthority, Changes, Effect, Event, Participant, PeerBatch, WorkspaceConfig, WorkspaceEngine,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 use crate::{
-    FileScopeStore, NativeNode, NativeRpcRequest, node::BoxError,
-    rusty_workspace::RustyWorkspaceClient,
+    FileScopeStore, NativeNode, NativeRpcRequest,
+    node::{BoxError, NativeRpcResponseStream},
+    rusty_workspace::{RustyCheckpointRequired, RustyWorkspaceClient},
 };
 
 pub use meta_mesh_core::blob::BlobDescriptor as WorkspaceBlobDescriptor;
@@ -52,7 +62,20 @@ struct PeerResponse {
     ack: String,
 }
 
-const BLOB_PROTOCOL: &str = "meta-mesh-workspace-blob/1";
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PeerPull {
+    protocol: String,
+    handshake: Value,
+    after: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PeerPullResponse {
+    handshake: Value,
+    batch: Option<PeerBatch>,
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,13 +83,16 @@ struct BlobRequest {
     protocol: String,
     handshake: Value,
     descriptor: BlobDescriptor,
-    index: u64,
+    range: SignedEnvelope<BlobRange>,
 }
+
+type ActiveBlobPeer = (String, NativeRpcResponseStream);
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RpcRequest {
     Changes(PeerRequest),
+    Pull(PeerPull),
     Blob(BlobRequest),
 }
 
@@ -83,6 +109,8 @@ pub struct NativeWorkspaceRunner<A> {
     checkpoint: Mutex<Option<Vec<u8>>>,
     file: Arc<FileScopeStore>,
     storage_key: [u8; 32],
+    blob_signing_key: Option<[u8; 32]>,
+    blob_upload_slots: Semaphore,
     _lease: File,
 }
 
@@ -136,10 +164,20 @@ where
             addresses: Mutex::new(BTreeMap::new()),
             file,
             storage_key,
+            blob_signing_key: None,
+            blob_upload_slots: Semaphore::new(4),
             _lease: lease,
         };
         runner.engine(checkpoint.as_deref())?;
         Ok(runner)
+    }
+
+    pub fn with_peer_blob_signing_key(mut self, key: [u8; 32]) -> Result<Self, BoxError> {
+        if public_key_id(&public_key_from_seed(&key)?)? != self.config.local_device {
+            return Err("Blob signing key does not match the workspace device".into());
+        }
+        self.blob_signing_key = Some(key);
+        Ok(self)
     }
 
     /// Flushes the persistent blob store before releasing this runner's checkpoint lease.
@@ -245,6 +283,57 @@ where
         Ok(())
     }
 
+    /// Fetch current workspace batches from a provisioned Iroh address. Each
+    /// response is admitted against its signed route before the address is saved.
+    pub async fn pull_peer(&self, address: EndpointAddr) -> Result<Vec<Effect>, BoxError> {
+        let endpoint = address.id.to_string();
+        let mut after = None;
+        let mut received = Vec::new();
+        loop {
+            self.ensure_current().await?;
+            let request = PeerPull {
+                protocol: PROTOCOL.into(),
+                handshake: self.handshake.clone(),
+                after: after.clone(),
+            };
+            let response = self
+                .node
+                .request(
+                    address.clone(),
+                    &serde_json::to_vec(&request)?,
+                    Duration::from_secs(15),
+                )
+                .await?;
+            let response: PeerPullResponse = serde_json::from_slice(&response)?;
+            let Some(batch) = response.batch else {
+                self.register_peer(address, response.handshake).await?;
+                received.retain(|effect| {
+                    !matches!(effect, Effect::AckPeer { .. } | Effect::Invalidate { .. })
+                });
+                received.push(Effect::Invalidate {
+                    workspace: self.initial.workspace_id.clone(),
+                });
+                return Ok(received);
+            };
+            if after
+                .as_ref()
+                .is_some_and(|cursor: &String| batch.id.as_str() <= cursor.as_str())
+            {
+                return Err("Workspace peer cursor did not advance".into());
+            }
+            after = Some(batch.id.clone());
+            received.extend(
+                self.dispatch(Event::PeerFrame {
+                    endpoint: endpoint.clone(),
+                    handshake: response.handshake,
+                    id: batch.id,
+                    frame: batch.frame,
+                })
+                .await?,
+            );
+        }
+    }
+
     pub fn replace_handshake(&mut self, handshake: Value) {
         self.handshake = handshake;
     }
@@ -284,20 +373,25 @@ where
     pub async fn handle_rpc(&self, request: NativeRpcRequest) -> Result<Vec<Effect>, BoxError> {
         let wire = match serde_json::from_slice(request.payload())? {
             RpcRequest::Changes(wire) => wire,
-            RpcRequest::Blob(wire) => {
-                if wire.protocol != BLOB_PROTOCOL {
-                    return Err("Unexpected workspace blob protocol".into());
+            RpcRequest::Pull(wire) => {
+                if wire.protocol != PROTOCOL {
+                    return Err("Unexpected workspace RPC protocol".into());
                 }
-                let endpoint = request.remote_endpoint_id().to_string();
-                self.verify_blob_peer(&endpoint, wire.handshake.clone())
-                    .await?;
-                let proof = self
-                    .node
-                    .blob_store()
-                    .export_bao_chunk(&wire.descriptor, wire.index)
-                    .await?;
-                self.verify_blob_peer(&endpoint, wire.handshake).await?;
-                request.respond(proof)?;
+                let checkpoint = self.checkpoint.lock().await;
+                let batch = self.engine(checkpoint.as_deref())?.peer_batch(
+                    &request.remote_endpoint_id().to_string(),
+                    wire.handshake,
+                    wire.after.as_deref(),
+                    now_ms()?,
+                )?;
+                request.respond(serde_json::to_vec(&PeerPullResponse {
+                    handshake: self.handshake.clone(),
+                    batch,
+                })?)?;
+                return Ok(vec![]);
+            }
+            RpcRequest::Blob(wire) => {
+                self.serve_blob_range(request, wire).await?;
                 return Ok(vec![]);
             }
         };
@@ -331,18 +425,23 @@ where
     {
         let inbox = self.node.rpc_inbox();
         let receive = async {
-            while let Some(request) = inbox.receive().await {
-                let result = async {
-                    let effects = self.handle_rpc(request).await?;
-                    self.drive(effects, &hooks, &report_error).await;
-                    Ok::<_, BoxError>(())
-                }
-                .await;
-                if let Err(error) = result {
-                    report_error(&error.to_string());
+            let mut active = FuturesUnordered::new();
+            loop {
+                tokio::select! {
+                    request = inbox.receive(), if active.len() < 16 => {
+                        let Some(request) = request else { break Err::<(), BoxError>("Iroh workspace inbox closed".into()); };
+                        let (hooks, report_error) = (&hooks, &report_error);
+                        active.push(async move {
+                            let effects = self.handle_rpc(request).await?;
+                            self.drive(effects, hooks, report_error).await;
+                            Ok::<_, BoxError>(())
+                        });
+                    }
+                    result = active.next(), if !active.is_empty() => {
+                        if let Some(Err(error)) = result { report_error(&error.to_string()); }
+                    }
                 }
             }
-            Err::<(), BoxError>("Iroh workspace inbox closed".into())
         };
         let send = async {
             let mut timer = tokio::time::interval(Duration::from_secs(1));
@@ -450,10 +549,14 @@ where
                 id,
                 object,
                 observed_sequence,
-            } => {
-                self.rusty()?.put_object(&object, observed_sequence).await?;
-                Event::MirrorStored { id }
-            }
+                ..
+            } => match self.rusty()?.put_object(&object, observed_sequence).await {
+                Ok(()) => Event::MirrorStored { id },
+                Err(error) if error.is::<RustyCheckpointRequired>() => {
+                    Event::MirrorWriteRejected { id }
+                }
+                Err(error) => return Err(error),
+            },
             Effect::ReadLocalBlob {
                 descriptor,
                 index,
@@ -506,52 +609,126 @@ where
             .ok_or("Rusty workspace client unavailable")?)
     }
 
-    async fn verify_blob_peer(&self, endpoint: &str, handshake: Value) -> Result<(), BoxError> {
-        Ok(self
-            .engine(self.checkpoint.lock().await.as_deref())?
-            .verify_blob_peer(endpoint, handshake, now_ms()?)?)
+    async fn verify_blob_peer(
+        &self,
+        endpoint: &str,
+        handshake: Value,
+        descriptor: &BlobDescriptor,
+    ) -> Result<(), BoxError> {
+        let engine = self.engine(self.checkpoint.lock().await.as_deref())?;
+        engine.verify_peer_access(endpoint, handshake, now_ms()?)?;
+        Ok(engine.verify_blob_reference(descriptor)?)
     }
 
-    async fn fetch_peer_chunk(
+    async fn serve_blob_range(
+        &self,
+        request: NativeRpcRequest,
+        wire: BlobRequest,
+    ) -> Result<(), BoxError> {
+        if wire.protocol != PROTOCOL {
+            return Err("Unexpected workspace RPC protocol".into());
+        }
+        let _slot = self
+            .blob_upload_slots
+            .try_acquire()
+            .map_err(|_| "Keeper blob stream limit reached")?;
+        let endpoint = request.remote_endpoint_id().to_string();
+        let range = self
+            .engine(self.checkpoint.lock().await.as_deref())?
+            .verify_peer_blob_range(
+                &endpoint,
+                wire.handshake.clone(),
+                &wire.descriptor,
+                &wire.range,
+                now_ms()?,
+            )?;
+        let end = chunk_index(range.end - 1) + 1;
+        let blob_store = self.node.blob_store();
+        let body = stream::try_unfold(chunk_index(range.start), |index| {
+            let (endpoint, wire, blob_store) = (&endpoint, &wire, &blob_store);
+            async move {
+                if index == end {
+                    return Ok(None);
+                }
+                self.verify_blob_peer(endpoint, wire.handshake.clone(), &wire.descriptor)
+                    .await?;
+                let proof = blob_store.export_bao_chunk(&wire.descriptor, index).await?;
+                self.verify_blob_peer(endpoint, wire.handshake.clone(), &wire.descriptor)
+                    .await?;
+                Ok(Some((encode_proof_frame(proof)?, index + 1)))
+            }
+        });
+        request.respond_stream(body).await
+    }
+
+    async fn open_peer_blob_range(
         &self,
         descriptor: &BlobDescriptor,
-        index: u64,
-    ) -> Result<Vec<u8>, BoxError> {
+        range: Range<u64>,
+    ) -> Result<(ActiveBlobPeer, Vec<u8>), BoxError> {
         let routes = self
             .engine(self.checkpoint.lock().await.as_deref())?
             .peer_endpoints(now_ms()?);
+        let seed = self
+            .blob_signing_key
+            .as_ref()
+            .ok_or("Workspace has no blob signing key")?;
+        let index = chunk_index(range.start);
+        let signed = BlobRange::sign(
+            seed,
+            &format!("{:032x}", rand::random::<u128>()),
+            &self.initial.workspace_id,
+            &self.config.local_person,
+            &self.config.local_device,
+            descriptor,
+            range,
+            now_ms()?,
+        )?;
         let wire = serde_json::to_vec(&BlobRequest {
-            protocol: BLOB_PROTOCOL.into(),
+            protocol: PROTOCOL.into(),
             handshake: self.handshake.clone(),
             descriptor: descriptor.clone(),
-            index,
+            range: signed,
         })?;
         for endpoint in routes {
             self.ensure_current().await?;
             let address = self.address(&endpoint).await?;
-            if let Ok(proof) = self
+            if let Ok(mut response) = self
                 .node
-                .request(address, &wire, Duration::from_secs(3))
+                .request_stream(
+                    address,
+                    &wire,
+                    Duration::from_millis(MAX_TRANSFER_DEADLINE_MS.into()),
+                )
                 .await
+                && let Ok(bytes) = self
+                    .read_peer_blob_proof(&endpoint, &mut response, descriptor, index)
+                    .await
             {
-                self.ensure_current().await?;
-                let still_admitted = self
-                    .engine(self.checkpoint.lock().await.as_deref())?
-                    .peer_endpoints(now_ms()?)
-                    .contains(&endpoint);
-                if still_admitted
-                    && let Ok(bytes) = meta_mesh_core::blob::bao::decode_chunk_with_block_size(
-                        descriptor,
-                        index,
-                        &proof,
-                        iroh_blobs::store::IROH_BLOCK_SIZE,
-                    )
-                {
-                    return Ok(bytes);
-                }
+                return Ok(((endpoint, response), bytes));
             }
         }
         Err("No authorized peer supplied a verified blob chunk".into())
+    }
+
+    async fn read_peer_blob_proof(
+        &self,
+        endpoint: &str,
+        response: &mut NativeRpcResponseStream,
+        descriptor: &BlobDescriptor,
+        index: u64,
+    ) -> Result<Vec<u8>, BoxError> {
+        let proof = response.read_proof().await?;
+        self.ensure_current().await?;
+        if !self
+            .engine(self.checkpoint.lock().await.as_deref())?
+            .peer_endpoints(now_ms()?)
+            .iter()
+            .any(|peer| peer == endpoint)
+        {
+            return Err("Blob peer is no longer admitted".into());
+        }
+        Ok(decode_peer_chunk(descriptor, index, &proof)?)
     }
 
     async fn address(&self, endpoint: &str) -> Result<EndpointAddr, BoxError> {
@@ -559,19 +736,6 @@ where
             Some(address) => address,
             None => EndpointAddr::new(endpoint.parse()?),
         })
-    }
-
-    async fn read_remote_chunk(
-        &self,
-        descriptor: &BlobDescriptor,
-        index: u64,
-    ) -> Result<Vec<u8>, BoxError> {
-        if self.rusty.is_some()
-            && let Ok(bytes) = self.read_mirrored_chunk(descriptor, index).await
-        {
-            return Ok(bytes);
-        }
-        self.fetch_peer_chunk(descriptor, index).await
     }
 
     async fn read_mirrored_chunk(
@@ -635,6 +799,10 @@ where
     /// Cache an admitted attachment from a remote peer or Rusty, and queue
     /// its verified bytes for mirroring when this runner has a mirror.
     pub async fn cache_blob(&self, descriptor: BlobDescriptor) -> Result<(), BoxError> {
+        self.ensure_current().await?;
+        if self.node.blob_store().contains(&descriptor).await? {
+            return Ok(());
+        }
         let source = self
             .read_blob_range(descriptor.clone(), 0, descriptor.size)
             .await?;
@@ -644,6 +812,21 @@ where
             tokio_util::io::StreamReader::new(Box::pin(source)),
         )
         .await
+    }
+
+    /// Keep admitted attachment bytes on this replica while the source peer is reachable.
+    pub async fn cache_referenced_blobs(&self) -> Result<(), BoxError> {
+        let files = self
+            .engine(self.checkpoint.lock().await.as_deref())?
+            .referenced_blobs()?
+            .unwrap_or_default();
+        let mut failure = None;
+        for descriptor in files {
+            if let Err(error) = self.cache_blob(descriptor).await {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
     }
 
     pub async fn read_blob_range(
@@ -658,14 +841,21 @@ where
             .filter(|end| *end <= descriptor.size)
             .ok_or("Invalid blob range")?;
         self.ensure_current().await?;
+        self.engine(self.checkpoint.lock().await.as_deref())?
+            .verify_blob_reference(&descriptor)?;
         let local = self
             .node
             .blob_store()
             .read_range(&descriptor.blob_id, offset, length)
             .await;
         Ok(stream::try_unfold(
-            (offset, descriptor, local.ok().map(Box::pin)),
-            move |(offset, descriptor, local)| async move {
+            (
+                offset,
+                descriptor,
+                local.ok().map(Box::pin),
+                None::<ActiveBlobPeer>,
+            ),
+            move |(offset, descriptor, local, mut peer)| async move {
                 if offset == end {
                     return Ok(None);
                 }
@@ -677,17 +867,35 @@ where
                         .ok_or("Incomplete local blob range")?;
                     return Ok(Some((
                         bytes.clone(),
-                        (offset + bytes.len() as u64, descriptor, Some(local)),
+                        (offset + bytes.len() as u64, descriptor, Some(local), None),
                     )));
                 }
                 let index = chunk_index(offset);
-                let bytes = self.read_remote_chunk(&descriptor, index).await?;
+                let bytes = if let Some((endpoint, response)) = &mut peer {
+                    self.read_peer_blob_proof(endpoint, response, &descriptor, index)
+                        .await?
+                } else if self.rusty.is_some()
+                    && let Ok(bytes) = self.read_mirrored_chunk(&descriptor, index).await
+                {
+                    bytes
+                } else {
+                    let (opened, bytes) =
+                        self.open_peer_blob_range(&descriptor, offset..end).await?;
+                    peer = Some(opened);
+                    bytes
+                };
                 let start = (offset % BLOB_CHUNK_BYTES as u64) as usize;
                 let count =
                     (bytes.len() - start).min((end - offset).try_into().unwrap_or(usize::MAX));
+                if offset + count as u64 == end
+                    && let Some((_, response)) = &mut peer
+                {
+                    response.finish().await?;
+                    self.ensure_current().await?;
+                }
                 Ok(Some((
                     Bytes::from(bytes).slice(start..start + count),
-                    (offset + count as u64, descriptor, None),
+                    (offset + count as u64, descriptor, None, peer),
                 )))
             },
         ))

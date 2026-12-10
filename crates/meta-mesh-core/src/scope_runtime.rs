@@ -537,6 +537,14 @@ impl MeshScopeRuntime {
         self.live.finish_publish(control_snapshot, all_frames_sent);
     }
 
+    pub fn prepare_control_publish(
+        &mut self,
+        chat: Option<Value>,
+        mesh: Option<Value>,
+    ) -> Result<LiveSessionPublishPlan, String> {
+        self.live.prepare_control_publish(None, chat, mesh)
+    }
+
     fn begin_saved_receive(
         &mut self,
         payload: Vec<u8>,

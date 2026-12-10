@@ -13,6 +13,7 @@ export const BLOB_REQUEST_FRAME = "mesh-blob-request-v1"
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 const MAX_HEADER_BYTES = 1024
 const WINDOW_CHUNKS = 4
+const MAX_PROOF_BYTES = BLOB_CHUNK_BYTES + 8 * 1024
 const encoder = new TextEncoder()
 const decoder = new TextDecoder("utf-8", { fatal: true })
 
@@ -59,23 +60,28 @@ export async function createBlobRequest(
   now = Date.now(),
   signing?: BlobRequestSigner,
 ): Promise<BlobRequest> {
+  const captured = structuredClone(profile)
+  if (signing && (signing.personId !== captured.identity.personId || signing.deviceId !== captured.device.deviceId)) {
+    throw new Error("Blob signer device does not match its profile")
+  }
+  return signBlobRange(signing ?? {
+    personId: captured.identity.personId, deviceId: captured.device.deviceId,
+    sign: payload => signEnvelope(captured.privateKeys.devicePrivateKey, payload, captured.device.deviceId, BLOB_SIGNATURE_DOMAIN),
+  }, scopeId, blobId, offset, length, now)
+}
+
+export function signBlobRange(signing: BlobRequestSigner, scopeId: string, blobId: string,
+  offset: number, length: number, now = Date.now()): Promise<BlobRequest> {
   if (!scopeId || !isValidBlobId(blobId) ||
     !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || length > Number.MAX_SAFE_INTEGER - offset) {
     throw new Error("Invalid blob request")
   }
-  const captured = structuredClone(profile)
   const payload: BlobRequestPayload = {
     kind: "blob-range-request", version: 1, requestId: crypto.randomUUID(), scopeId, blobId,
-    requesterPersonId: captured.identity.personId, requesterDeviceId: captured.device.deviceId,
+    requesterPersonId: signing.personId, requesterDeviceId: signing.deviceId,
     offset, length, createdAt: new Date(now).toISOString(),
   }
-  if (signing) {
-    if (signing.personId !== captured.identity.personId || signing.deviceId !== captured.device.deviceId) {
-      throw new Error("Blob signer device does not match its profile")
-    }
-    return signing.sign(payload)
-  }
-  return signEnvelope(captured.privateKeys.devicePrivateKey, payload, captured.device.deviceId, BLOB_SIGNATURE_DOMAIN)
+  return signing.sign(payload)
 }
 
 export async function verifyBlobRequest(
@@ -201,6 +207,21 @@ async function readExactly(read: NonNullable<MeshStream["readSome"]>, length: nu
     received += part.length
   }
   return bytes
+}
+
+export function encodeBlobProofFrame(proof: Uint8Array): Uint8Array {
+  if (!proof.byteLength || proof.byteLength > MAX_PROOF_BYTES) throw new Error("Invalid Bao proof frame length")
+  const frame = new Uint8Array(4 + proof.byteLength)
+  new DataView(frame.buffer).setUint32(0, proof.byteLength)
+  frame.set(proof, 4)
+  return frame
+}
+
+export async function readBlobProofFrame(read: NonNullable<MeshStream["readSome"]>): Promise<Uint8Array> {
+  const prefix = await readExactly(read, 4)
+  const length = new DataView(prefix.buffer).getUint32(0)
+  if (!length || length > MAX_PROOF_BYTES) throw new Error("Invalid Bao proof frame length")
+  return readExactly(read, length)
 }
 
 type RangeReadOptions = RequestBlobOptions & {

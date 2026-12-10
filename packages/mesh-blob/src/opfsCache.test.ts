@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { BLOB_CHUNK_BYTES, OpfsBlobCache, createBlobDescriptor } from "./index"
+import { BLOB_CHUNK_BYTES, OpfsBlobCache, OpfsBlobStore, createBlobDescriptor } from "./index"
 import type { OpfsBlobRoot } from "./opfsCache"
 
 function fixture() {
@@ -9,7 +9,7 @@ function fixture() {
     async removeEntry(name: string) { files.delete(name) },
     async getFileHandle(name: string, options?: { create?: boolean }) {
       if (!files.has(name)) {
-        if (!options?.create) throw new Error("Missing file")
+        if (!options?.create) throw new DOMException("Missing file", "NotFoundError")
         files.set(name, new File([], name))
       }
       return {
@@ -27,6 +27,28 @@ function fixture() {
   } as unknown as OpfsBlobRoot
   return { files, root }
 }
+
+it("keeps locally authored files across reopen and leaves interrupted writes unpublished", async () => {
+  const { root } = fixture()
+  const store = new OpfsBlobStore(root)
+  const bytes = new Uint8Array(BLOB_CHUNK_BYTES + 3).fill(5)
+  const descriptor = await createBlobDescriptor(bytes, "local", "application/octet-stream")
+  const source = async function* () { yield bytes }
+  const cancelled = () => {
+    let remaining = 2
+    return { ensureCurrent() { if (remaining-- === 0) throw new Error("Workspace closed") } }
+  }
+  await expect(store.putStream(descriptor, source(), cancelled())).rejects.toThrow("Workspace closed")
+  expect(await new OpfsBlobStore(root).readRange(descriptor, 0, 0)).toBeUndefined()
+
+  await store.putStream(descriptor, source())
+  await expect(store.putStream(descriptor, source(), cancelled())).rejects.toThrow("Workspace closed")
+  const reopened = new OpfsBlobStore(root)
+  const suffix = await reopened.readRange(descriptor, BLOB_CHUNK_BYTES - 1, 4)
+  const received = []
+  for await (const part of suffix!) received.push(...part)
+  expect(received).toEqual([5, 5, 5, 5])
+})
 
 it("evicts the least recently used entry and checks range integrity before yielding", async () => {
   const { files, root } = fixture()

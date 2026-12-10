@@ -1,4 +1,4 @@
-use std::{io, sync::Arc, time::Duration};
+use std::{fmt, io, sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as BASE64};
 use meta_mesh_core::{
@@ -15,6 +15,17 @@ use crate::node::BoxError;
 
 const DOMAIN: &str = "RUSTY/2";
 const MAX_CHUNK_BYTES: usize = BLOB_CHUNK_BYTES + 16;
+
+#[derive(Debug)]
+pub(crate) struct RustyCheckpointRequired;
+
+impl fmt::Display for RustyCheckpointRequired {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Refresh the admitted Rusty checkpoint before retrying the upload")
+    }
+}
+
+impl std::error::Error for RustyCheckpointRequired {}
 
 /// Add identity-bound request proof headers when the scope requires them.
 /// The request already contains the exact bearer, path, query and body.
@@ -150,7 +161,7 @@ impl RustyWorkspaceClient {
     ) -> Result<(), BoxError> {
         let canonical = canonicalize_json(&serde_json::to_value(object)?)?;
         let id = digest(canonical.as_bytes());
-        let request_id = BASE64.encode(rand::random::<[u8; 24]>());
+        let request_id = id.clone();
         let response = self
             .request(
                 Method::PUT,
@@ -158,6 +169,14 @@ impl RustyWorkspaceClient {
                 Some(("application/json", canonical.into_bytes(), &request_id)),
             )
             .await?;
+        if response.status() == StatusCode::CONFLICT {
+            let detail: Value = serde_json::from_slice(&bounded_body(response, 16_384).await?)?;
+            if detail.get("code").and_then(Value::as_str) == Some("checkpoint_generation_required")
+            {
+                return Err(RustyCheckpointRequired.into());
+            }
+            return Err("Rusty returned an object upload conflict".into());
+        }
         let receipt: SignedEnvelope<Value> =
             serde_json::from_slice(&body(response, 16_384).await?)?;
         let service = public_key_id(&self.service_key)?;
@@ -230,10 +249,14 @@ impl RustyWorkspaceClient {
     }
 }
 
-async fn body(mut response: Response, limit: usize) -> Result<Vec<u8>, BoxError> {
+async fn body(response: Response, limit: usize) -> Result<Vec<u8>, BoxError> {
     if !response.status().is_success() {
         return Err(io::Error::other(format!("Rusty returned HTTP {}", response.status())).into());
     }
+    bounded_body(response, limit).await
+}
+
+async fn bounded_body(mut response: Response, limit: usize) -> Result<Vec<u8>, BoxError> {
     if response
         .content_length()
         .is_some_and(|length| length > limit as u64)

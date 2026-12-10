@@ -6,10 +6,10 @@ use std::{
     time::Duration,
 };
 
-use futures_lite::StreamExt;
+use futures_lite::{Stream, StreamExt, pin};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey,
-    endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks, presets},
+    endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks, RecvStream, presets},
     protocol::{AcceptError, ProtocolHandler},
 };
 use iroh_blobs::{
@@ -452,7 +452,13 @@ async fn read_pairing_frame(
 pub struct NativeRpcRequest {
     remote_endpoint_id: EndpointId,
     payload: Vec<u8>,
-    response: Option<oneshot::Sender<Vec<u8>>>,
+    response: Option<oneshot::Sender<RpcResponse>>,
+}
+
+#[derive(Debug)]
+enum RpcResponse {
+    Complete(Vec<u8>),
+    Stream(mpsc::Receiver<Option<Vec<u8>>>),
 }
 
 impl NativeRpcRequest {
@@ -468,11 +474,88 @@ impl NativeRpcRequest {
         if response.len() > MAX_RPC_BYTES {
             return Err(io_error("RPC response exceeds size limit"));
         }
+        self.reply(RpcResponse::Complete(response))
+    }
+
+    pub(crate) async fn respond_stream(
+        mut self,
+        body: impl Stream<Item = Result<Vec<u8>, BoxError>>,
+    ) -> Result<(), BoxError> {
+        let (sender, receiver) = mpsc::channel(1);
+        self.reply(RpcResponse::Stream(receiver))?;
+        pin!(body);
+        loop {
+            let frame = tokio::select! {
+                result = body.try_next() => result?,
+                _ = sender.closed() => return Err(io_error("RPC requester disconnected")),
+            };
+            let complete = frame.is_none();
+            if frame
+                .as_ref()
+                .is_some_and(|frame| frame.len() > MAX_RPC_BYTES)
+            {
+                return Err(io_error("RPC response frame exceeds size limit"));
+            }
+            sender
+                .send(frame)
+                .await
+                .map_err(|_| io_error("RPC requester disconnected"))?;
+            if complete {
+                return Ok(());
+            }
+        }
+    }
+
+    fn reply(&mut self, response: RpcResponse) -> Result<(), BoxError> {
         self.response
             .take()
             .ok_or_else(|| io_error("RPC request already answered"))?
             .send(response)
             .map_err(|_| io_error("RPC requester disconnected"))
+    }
+}
+
+pub(crate) struct NativeRpcResponseStream {
+    receive: RecvStream,
+    deadline: tokio::time::Instant,
+    _connection: Connection,
+    _permit: OwnedSemaphorePermit,
+    _budgets: Arc<PeerStreamBudgets>,
+}
+
+impl NativeRpcResponseStream {
+    pub(crate) async fn read_proof(&mut self) -> Result<Vec<u8>, BoxError> {
+        tokio::time::timeout_at(self.deadline, async {
+            let mut prefix = [0; 4];
+            self.receive.read_exact(&mut prefix).await?;
+            let length = u32::from_be_bytes(prefix) as usize;
+            if length == 0 || length > meta_mesh_core::blob::range::MAX_PROOF_BYTES {
+                return Err(io_error("Invalid Bao proof frame length"));
+            }
+            let mut proof = vec![0; length];
+            self.receive.read_exact(&mut proof).await?;
+            Ok(proof)
+        })
+        .await
+        .map_err(|_| io_error("RPC stream timed out"))?
+    }
+
+    pub(crate) async fn finish(&mut self) -> Result<(), BoxError> {
+        let mut tail = [0];
+        if tokio::time::timeout_at(self.deadline, self.receive.read(&mut tail))
+            .await
+            .map_err(|_| io_error("RPC stream timed out"))??
+            .is_some()
+        {
+            return Err(io_error("Trailing Bao stream bytes"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for NativeRpcResponseStream {
+    fn drop(&mut self) {
+        let _ = self.receive.stop(1u32.into());
     }
 }
 
@@ -550,7 +633,18 @@ impl ProtocolHandler for RpcProtocol {
                     let response = response_receiver
                         .await
                         .map_err(|_| io_error("RPC request dropped without response"))?;
-                    send.write_all(&response).await?;
+                    match response {
+                        RpcResponse::Complete(bytes) => send.write_all(&bytes).await?,
+                        RpcResponse::Stream(mut frames) => loop {
+                            match frames.recv().await {
+                                Some(Some(bytes)) => send.write_all(&bytes).await?,
+                                Some(None) => break,
+                                None => {
+                                    return Err(io_error("RPC response ended without finishing"));
+                                }
+                            }
+                        },
+                    }
                     send.finish()?;
                     Ok::<(), BoxError>(())
                 })
@@ -830,6 +924,47 @@ impl NativeNode {
         })
         .await
         .map_err(|_| io_error("RPC request timed out"))?
+    }
+
+    pub(crate) async fn request_stream(
+        &self,
+        address: EndpointAddr,
+        payload: &[u8],
+        timeout: Duration,
+    ) -> Result<NativeRpcResponseStream, BoxError> {
+        if payload.len() > MAX_RPC_BYTES {
+            return Err(io_error("RPC request exceeds size limit"));
+        }
+        let deadline = tokio::time::Instant::now() + timeout;
+        let open_deadline = deadline.min(tokio::time::Instant::now() + Duration::from_secs(8));
+        let budgets = self
+            .peer_budgets
+            .budgets_for(address.id)
+            .ok_or_else(|| io_error("Peer read-slot registry is full"))?;
+        let permit = acquire_peer_outbound_slot(
+            budgets.outbound.clone(),
+            open_deadline.saturating_duration_since(tokio::time::Instant::now()),
+        )
+        .await?;
+        let (connection, receive) = tokio::time::timeout_at(open_deadline, async {
+            let connection = match self.endpoint.connect(address.clone(), RPC_ALPN).await {
+                Ok(connection) => connection,
+                Err(_) => self.endpoint.connect(address, BROWSER_RPC_ALPN).await?,
+            };
+            let (mut send, receive) = connection.open_bi().await?;
+            send.write_all(payload).await?;
+            send.finish()?;
+            Ok::<_, BoxError>((connection, receive))
+        })
+        .await
+        .map_err(|_| io_error("RPC stream request timed out"))??;
+        Ok(NativeRpcResponseStream {
+            receive,
+            deadline,
+            _connection: connection,
+            _permit: permit,
+            _budgets: budgets,
+        })
     }
 
     pub async fn join_gossip(

@@ -1,12 +1,17 @@
 //! An always-on replica with an optional application-owned HTTP/SSR adapter.
 
+mod pairing;
+mod provisioning;
+
 use std::{future::Future, sync::Arc};
 
 use automerge::transaction::CommitOptions;
+use iroh::EndpointAddr;
 use meta_mesh_native::workspace::NativeWorkspaceRunner;
-use meta_mesh_workspace::{AppAuthority, Effect, Event, Participant};
+use meta_mesh_workspace::{AppAuthority, Event, Participant};
 
-pub use meta_mesh_workspace::KeeperPolicy;
+pub use meta_mesh_workspace::{Effect, KeeperPolicy};
+pub use provisioning::KeeperProvisioning;
 
 pub type GatewayError = Box<dyn std::error::Error + Send + Sync>;
 pub use meta_mesh_native::workspace::GatewayBlobStream;
@@ -36,6 +41,7 @@ pub trait GatewayAdapter {
 /// separately configured scoped Gateway, and all writes still enter AppAuthority.
 pub struct Keeper<A> {
     runner: Arc<NativeWorkspaceRunner<A>>,
+    initial_peers: Vec<EndpointAddr>,
 }
 
 impl<A: AppAuthority> Keeper<A>
@@ -45,6 +51,7 @@ where
     pub fn new(runner: NativeWorkspaceRunner<A>) -> Self {
         Self {
             runner: Arc::new(runner),
+            initial_peers: Vec::new(),
         }
     }
 
@@ -78,7 +85,51 @@ where
         H: Fn(Effect) -> F,
         F: Future<Output = Result<Option<Event>, GatewayError>>,
     {
-        self.runner.run(hooks, report_error).await
+        let bootstrap = async {
+            let mut peers = self.initial_peers.clone();
+            while !peers.is_empty() {
+                let mut retry = Vec::new();
+                for address in peers {
+                    match self.runner.pull_peer(address.clone()).await {
+                        Ok(effects) => self.runner.drive(effects, &hooks, &report_error).await,
+                        Err(error) => {
+                            report_error(&error.to_string());
+                            retry.push(address);
+                        }
+                    }
+                }
+                peers = retry;
+                if !peers.is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                }
+            }
+            std::future::pending::<()>().await;
+        };
+        let attachments = async {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut previous_error = None;
+            loop {
+                interval.tick().await;
+                let error = self
+                    .runner
+                    .cache_referenced_blobs()
+                    .await
+                    .err()
+                    .map(|error| error.to_string());
+                if error != previous_error {
+                    if let Some(message) = &error {
+                        report_error(message);
+                    }
+                    previous_error = error;
+                }
+            }
+        };
+        tokio::select! {
+            result = self.runner.run(&hooks, &report_error) => result,
+            _ = bootstrap => Ok(()),
+            _ = attachments => Ok(()),
+        }
     }
 }
 

@@ -407,7 +407,16 @@ impl WasmMeshScopeRuntime {
         authorization: JsValue,
         chat: JsValue,
         mesh: JsValue,
+        control_only: Option<bool>,
     ) -> Result<JsValue, JsValue> {
+        if control_only == Some(true) {
+            return to_value(
+                &self
+                    .inner
+                    .prepare_control_publish(optional_value(chat)?, optional_value(mesh)?)
+                    .map_err(js_error)?,
+            );
+        }
         to_value(
             &self
                 .inner

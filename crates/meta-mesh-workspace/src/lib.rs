@@ -9,7 +9,7 @@ mod replica;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, ops::Bound};
 
 use automerge::{ActorId, AutoCommit, Change, transaction::CommitOptions};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as BASE64};
@@ -20,7 +20,7 @@ use meta_mesh_core::{
     authorization::admit_workspace_change_candidate,
     blob::{
         BLOB_CHUNK_BYTES, BlobDescriptor, decrypt_blob_chunk, derive_rusty_blob_chunk,
-        encrypt_blob_chunk,
+        encrypt_blob_chunk, range::BlobRange,
     },
     causal_admission::{CausalAdmissionPlan, CausalAdmissionStatus},
     public_key_from_seed, public_key_id, sign_json_envelope,
@@ -81,6 +81,10 @@ struct Checkpoint {
 )]
 pub enum Event {
     Tick,
+    TickPeers,
+    TickMirror {
+        send: bool,
+    },
     PeerRoute {
         endpoint: String,
         handshake: Value,
@@ -96,8 +100,19 @@ pub enum Event {
         device: String,
         id: String,
     },
+    FlushPeer {
+        endpoint: String,
+    },
     MirrorSnapshot,
+    MirrorDetached,
+    MirrorRekey {
+        previous_epoch: u64,
+        send: bool,
+    },
     MirrorStored {
+        id: String,
+    },
+    MirrorWriteRejected {
         id: String,
     },
     MirrorInventory {
@@ -137,8 +152,8 @@ pub enum Event {
         record: WorkspaceDeparture,
         signer: WorkspaceAuthority,
     },
-    HistoryBaseline {
-        baseline: HistoryBaseline,
+    HistoryLineage {
+        baselines: Vec<HistoryBaseline>,
     },
     KeeperPaired {
         keeper: String,
@@ -162,6 +177,13 @@ pub enum Event {
 pub struct InventoryEntry {
     pub object_id: String,
     pub sequence: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PeerBatch {
+    pub id: String,
+    pub frame: Changes,
 }
 
 /// Completion events for storage and network effects must come from the host.
@@ -196,6 +218,7 @@ pub enum Effect {
         id: String,
         object: BlindObject,
         observed_sequence: u64,
+        change_hashes: Vec<String>,
     },
     ReadLocalBlob {
         descriptor: BlobDescriptor,
@@ -293,12 +316,13 @@ where
         }
         let archive = Archive::default();
         let mut replica = Replica::new(snapshot);
+        let from_signed_history = proofs.is_some();
         if let Some(proofs) = proofs {
-            replica.import_signed_history(proofs, &mut app, now_ms)?;
+            replica.import_signed_history(proofs, &mut app, &archive, now_ms)?;
         } else {
             replica.evaluate(&mut app, &archive, now_ms)?;
         }
-        let state = Checkpoint {
+        let mut state = Checkpoint {
             policy: app.policy_id().into(),
             replica,
             delivery: Delivery::default(),
@@ -314,12 +338,56 @@ where
             upload_at: 0,
             chunk_at: 0,
         };
+        if from_signed_history {
+            for frame in state.replica.signed_frames()? {
+                state.record(frame, None)?;
+            }
+        }
         Ok(Self {
             app,
             config,
             state,
             archive,
         })
+    }
+
+    /// Merge a signed document received in an approved device bootstrap while
+    /// retaining this device's pending batches, receipts and mirror cursor.
+    pub fn merge_signed_history(
+        &mut self,
+        document: Vec<u8>,
+        proofs: Vec<meta_mesh_core::IncomingWorkspaceChangeAuthorization>,
+        now_ms: u64,
+    ) -> Result<Vec<Effect>, String> {
+        self.ensure_writable()?;
+        let mut snapshot = self.state.replica.snapshot.clone();
+        snapshot.document = document;
+        let mut bootstrap = Replica::new(snapshot);
+        bootstrap.import_signed_history(proofs, &mut self.app, &self.archive, now_ms)?;
+        let mut local =
+            AutoCommit::load(self.admitted_document()).map_err(|error| error.to_string())?;
+        let mut next = self.state.clone();
+        for frame in bootstrap.signed_frames()? {
+            let [change] = frame.changes.as_slice() else {
+                return Err("Workspace bootstrap frame is invalid".into());
+            };
+            let hash = Change::try_from(change.as_slice())
+                .map_err(|error| error.to_string())?
+                .hash();
+            if local.get_change_by_hash(&hash).is_some() {
+                continue;
+            }
+            let (plan, _) = next
+                .replica
+                .receive(&frame, &mut self.app, &self.archive, now_ms)?;
+            next.record(frame, None)?;
+            next.resolve_admission(&plan, self.config.mirror.as_ref())?;
+        }
+        if next.replica.admitted == self.state.replica.admitted {
+            return Ok(vec![]);
+        }
+        self.state = next;
+        Ok(vec![self.invalidation()])
     }
 
     /// Checkpoint bytes are local trusted storage. Restore replays product
@@ -372,14 +440,56 @@ where
             .map_err(|error| error.to_string())
     }
 
+    pub fn referenced_blobs(&self) -> Result<Option<Vec<BlobDescriptor>>, String> {
+        self.app
+            .referenced_blobs(self.admitted_document())
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn verify_blob_reference(&self, descriptor: &BlobDescriptor) -> Result<(), String> {
+        if self
+            .referenced_blobs()?
+            .is_some_and(|files| !files.iter().any(|file| file == descriptor))
+        {
+            return Err("Blob is not referenced by this workspace".into());
+        }
+        Ok(())
+    }
+
+    pub fn history_lineage(&self) -> &[HistoryBaseline] {
+        &self.state.baselines
+    }
+
+    pub fn history_baseline_id(&self) -> Option<&str> {
+        self.archive
+            .verified()
+            .map(|basis| basis.envelope().payload.baseline_id.as_str())
+    }
+
+    pub fn verify_archived_frontier(&self, baseline: &str, heads: &[String]) -> Result<(), String> {
+        let current = self
+            .archive
+            .verified()
+            .ok_or("Workspace has no active archive")?;
+        if current.envelope().payload.baseline_id != baseline {
+            return Err("Workspace archive is not the requested baseline".into());
+        }
+        let proof = self
+            .state
+            .baselines
+            .last()
+            .ok_or("Workspace archive proof is unavailable")?;
+        self.archive.verify_frontier(heads, proof)
+    }
+
     pub fn workspace_id(&self) -> &str {
         &self.state.replica.snapshot.workspace_id
     }
     pub fn mirror_cursor(&self) -> u64 {
         self.state.mirror.cursor
     }
-    /// Recheck the transport's signed membership at each range window.
-    pub fn verify_blob_peer(
+    /// Recheck the transport's signed membership before serving workspace data.
+    pub fn verify_peer_access(
         &self,
         endpoint: &str,
         handshake: Value,
@@ -395,6 +505,51 @@ where
             now_ms.into(),
         )?;
         Ok(())
+    }
+
+    pub fn verify_peer_blob_range(
+        &self,
+        endpoint: &str,
+        handshake: Value,
+        descriptor: &BlobDescriptor,
+        signed: &meta_mesh_core::SignedEnvelope<BlobRange>,
+        now_ms: u64,
+    ) -> Result<std::ops::Range<u64>, String> {
+        if !self.transfer_allowed() {
+            return Err("Workspace transfer access is fenced".into());
+        }
+        let range = meta_mesh_core::session_admission::admit_mesh_blob_range(
+            handshake,
+            &self.state.replica.snapshot,
+            endpoint,
+            now_ms.into(),
+            descriptor,
+            signed,
+        )?;
+        self.verify_blob_reference(descriptor)?;
+        Ok(range)
+    }
+
+    /// Read one retained delivery batch without scheduling a send or advancing a receipt.
+    pub fn peer_batch(
+        &self,
+        endpoint: &str,
+        handshake: Value,
+        after: Option<&str>,
+        now_ms: u64,
+    ) -> Result<Option<PeerBatch>, String> {
+        self.verify_peer_access(endpoint, handshake, now_ms)?;
+        let start = after.map_or(Bound::Unbounded, Bound::Excluded);
+        Ok(self
+            .state
+            .delivery
+            .journal
+            .range::<str, _>((start, Bound::Unbounded))
+            .next()
+            .map(|(id, frame)| PeerBatch {
+                id: id.clone(),
+                frame: frame.clone(),
+            }))
     }
 
     pub fn peer_endpoints(&self, now_ms: u64) -> Vec<String> {
@@ -580,7 +735,11 @@ where
         let mut effects = vec![];
         let workspace = self.workspace_id().to_owned();
         if self.state.left {
-            return if let (Event::Tick, Some((_, record))) = (event, &next.departure) {
+            return if let (
+                Event::Tick | Event::TickPeers | Event::TickMirror { .. },
+                Some((_, record)),
+            ) = (event, &next.departure)
+            {
                 Ok(vec![Effect::Departed {
                     record: record.clone(),
                 }])
@@ -591,7 +750,10 @@ where
         // Authority can still move a fenced replica forward. Tick becomes inert
         // while fenced, and every other completion is rejected.
         if self.fenced() && !matches!(event, Event::Authority { .. }) {
-            return if matches!(event, Event::Tick) {
+            return if matches!(
+                event,
+                Event::Tick | Event::TickPeers | Event::TickMirror { .. }
+            ) {
                 Ok(vec![])
             } else {
                 Err("Workspace device access is revoked".into())
@@ -599,7 +761,17 @@ where
         }
         let mut archive = None;
         match event {
-            Event::Tick => next.schedule(&self.config, now_ms, &mut effects),
+            Event::Tick => {
+                next.schedule_peers(now_ms, &mut effects);
+                if self.config.mirror.is_some() {
+                    next.schedule_mirror(now_ms, &mut effects, true, false);
+                }
+            }
+            Event::TickPeers => next.schedule_peers(now_ms, &mut effects),
+            Event::TickMirror { send } => {
+                self.scope()?;
+                next.schedule_mirror(now_ms, &mut effects, send, true);
+            }
             Event::PeerRoute {
                 endpoint,
                 handshake,
@@ -695,12 +867,61 @@ where
                 )?;
                 next.delivery.confirm(&device, &id);
             }
+            Event::FlushPeer { endpoint } => {
+                let (device, _) = next
+                    .delivery
+                    .preferred_routes(&next.replica.snapshot, now_ms)
+                    .find(|(_, route)| route.endpoint == endpoint)
+                    .ok_or("Workspace peer route is no longer admitted")?;
+                effects.extend(next.delivery.next_send(device, &endpoint));
+            }
             Event::MirrorSnapshot => {
                 next.queue_snapshot(self.scope()?)?;
+            }
+            Event::MirrorDetached => {
+                if self.config.mirror.is_some() {
+                    return Err("Workspace mirror scope remains configured".into());
+                }
+                next.mirror = Mirror::default();
+                next.pending_mirror.clear();
+                next.poll_at = 0;
+                next.upload_at = 0;
+                next.chunk_at = 0;
+            }
+            Event::MirrorRekey {
+                previous_epoch,
+                send,
+            } => {
+                let mirror = self.scope()?;
+                if mirror.key_epoch <= previous_epoch
+                    || !mirror.history.contains_key(&previous_epoch)
+                {
+                    return Err("Workspace mirror rotation must retain its prior epoch".into());
+                }
+                next.mirror.outbox.clear();
+                next.mirror.uploaded.clear();
+                next.mirror.uploaded_blobs.clear();
+                for upload in next.mirror.upload_blobs.values_mut() {
+                    upload.next = 0;
+                }
+                next.poll_at = 0;
+                next.upload_at = 0;
+                next.chunk_at = 0;
+                if send {
+                    next.queue_snapshot(mirror)?;
+                }
             }
             Event::MirrorStored { id } => {
                 if next.mirror.outbox.remove(&id).is_some() {
                     next.mirror.uploaded.insert(id);
+                    next.upload_at = 0;
+                }
+            }
+            Event::MirrorWriteRejected { id } => {
+                self.scope()?;
+                if let Some(upload) = next.mirror.outbox.get_mut(&id) {
+                    upload.refresh_required = true;
+                    next.poll_at = 0;
                     next.upload_at = 0;
                 }
             }
@@ -722,6 +943,15 @@ where
                             sequence: entry.sequence,
                             object_id: entry.object_id,
                         });
+                    } else if next.mirror.waiting.is_empty() {
+                        for upload in next.mirror.outbox.values_mut() {
+                            if upload.refresh_required
+                                && next.mirror.cursor > upload.observed_sequence
+                            {
+                                upload.observed_sequence = next.mirror.cursor;
+                                upload.refresh_required = false;
+                            }
+                        }
                     }
                 }
             }
@@ -770,13 +1000,15 @@ where
                 self.ensure_writable()?;
                 self.scope()?;
                 descriptor.validate()?;
-                next.mirror
-                    .upload_blobs
-                    .entry(descriptor.blob_id.clone())
-                    .or_insert(BlobUpload {
-                        descriptor,
-                        next: 0,
-                    });
+                if !next.mirror.uploaded_blobs.contains(&descriptor.blob_id) {
+                    next.mirror
+                        .upload_blobs
+                        .entry(descriptor.blob_id.clone())
+                        .or_insert(BlobUpload {
+                            descriptor,
+                            next: 0,
+                        });
+                }
             }
             Event::BlobPlaintext {
                 descriptor,
@@ -839,7 +1071,8 @@ where
             Event::Authority { mut snapshot } => {
                 let old = &next.replica.snapshot;
                 if snapshot.workspace_id != workspace
-                    || snapshot.genesis_owner != old.genesis_owner
+                    || snapshot.genesis_owner.person_id != old.genesis_owner.person_id
+                    || snapshot.genesis_owner.public_key != old.genesis_owner.public_key
                     || snapshot.genesis_epoch != old.genesis_epoch
                     || !preserves(&old.ownership_transfers, &snapshot.ownership_transfers)
                     || !preserves(&old.succession_claims, &snapshot.succession_claims)
@@ -849,6 +1082,11 @@ where
                 {
                     return Err("Workspace authority regressed or changed genesis".into());
                 }
+                retain_authority_certificates(&mut snapshot.genesis_owner, &old.genesis_owner);
+                retain_authority_certificates(
+                    &mut snapshot.expected_current_owner,
+                    &old.expected_current_owner,
+                );
                 snapshot.document.clone_from(&old.document);
                 next.replica.snapshot = snapshot;
                 let plan = next
@@ -895,16 +1133,18 @@ where
                 next.delivery.journal.insert(id.clone(), frame);
                 next.departure = Some((id, record));
             }
-            Event::HistoryBaseline { baseline } => {
+            Event::HistoryLineage { baselines } => {
                 self.ensure_writable()?;
-                archive = Some(self.activate(&mut next, &[baseline], now_ms)?);
-                let mut frame = next.replica.export()?;
-                frame.baselines.clone_from(&next.baselines);
-                next.record(frame, None)?;
-                if let Some(scope) = &self.config.mirror {
-                    next.queue_snapshot(scope)?;
+                archive = self.activate_lineage(&mut next, &baselines, now_ms)?;
+                if archive.is_some() {
+                    let mut frame = next.replica.export()?;
+                    frame.baselines.clone_from(&next.baselines);
+                    next.record(frame, None)?;
+                    if let Some(scope) = &self.config.mirror {
+                        next.queue_snapshot(scope)?;
+                    }
+                    effects.push(self.invalidation());
                 }
-                effects.push(self.invalidation());
             }
             Event::KeeperPaired { keeper, policy } => {
                 next.keeper.policies.insert(keeper, policy);
@@ -1000,7 +1240,13 @@ where
             return Ok(None);
         }
         let count = supplied.len().min(next.baselines.len());
-        if supplied[..count] != next.baselines[..count] {
+        if supplied[..count]
+            .iter()
+            .zip(&next.baselines[..count])
+            .any(|(offered, current)| {
+                offered.signed != current.signed || offered.document != current.document
+            })
+        {
             return Err("History baseline lineage conflicts with local history".into());
         }
         let additional = &supplied[count..];
@@ -1037,8 +1283,13 @@ where
             .iter()
             .cloned()
             .collect();
-        if !heads.is_empty() && heads != source {
-            return Err("History baseline would replace a divergent local frontier".into());
+        let earlier: Vec<_> = heads.difference(&source).cloned().collect();
+        if !earlier.is_empty() {
+            first
+                .verify_frontier(&earlier, &additional[0])
+                .map_err(|error| {
+                    format!("History baseline does not cover the local frontier: {error}")
+                })?;
         }
         let archive = if additional.len() == 1 {
             first
@@ -1093,6 +1344,16 @@ where
 
 fn preserves<T: PartialEq>(current: &[T], incoming: &[T]) -> bool {
     current.iter().all(|record| incoming.contains(record))
+}
+
+fn retain_authority_certificates(current: &mut WorkspaceAuthority, prior: &WorkspaceAuthority) {
+    if current.person_id == prior.person_id && current.public_key == prior.public_key {
+        for certificate in &prior.certificates {
+            if !current.certificates.contains(certificate) {
+                current.certificates.push(certificate.clone());
+            }
+        }
+    }
 }
 
 fn valid_object_id(value: &str) -> bool {
@@ -1156,6 +1417,8 @@ impl Checkpoint {
                             frame: frame.clone(),
                         })?,
                         observed_sequence: self.mirror.cursor,
+                        change_hashes: frame.change_hashes()?,
+                        refresh_required: false,
                     },
                 );
             }
@@ -1174,6 +1437,7 @@ impl Checkpoint {
         mut frame: Changes,
     ) -> Result<(), String> {
         frame.baselines.clear();
+        let change_hashes = frame.change_hashes()?;
         let record = MirrorRecord::Snapshot {
             frame,
             baselines: self.baselines.clone(),
@@ -1186,48 +1450,16 @@ impl Checkpoint {
                 MirrorUpload {
                     object,
                     observed_sequence: self.mirror.cursor,
+                    change_hashes,
+                    refresh_required: false,
                 },
             );
         }
         Ok(())
     }
 
-    fn schedule(&mut self, config: &WorkspaceConfig, now_ms: u64, effects: &mut Vec<Effect>) {
+    fn schedule_peers(&mut self, now_ms: u64, effects: &mut Vec<Effect>) {
         effects.extend(self.delivery.schedule(&self.replica.snapshot, now_ms));
-        if config.mirror.is_some() {
-            if self.departure.is_none() && now_ms >= self.poll_at {
-                self.poll_at = now_ms.saturating_add(POLL_MS);
-                effects.push(Effect::Inventory {
-                    after: self.mirror.scan_after(),
-                });
-            }
-            if now_ms >= self.upload_at {
-                self.upload_at = now_ms.saturating_add(POLL_MS);
-                if let Some((id, upload)) = self.mirror.outbox.first_key_value() {
-                    effects.push(Effect::PutObject {
-                        id: id.clone(),
-                        object: upload.object.clone(),
-                        observed_sequence: upload.observed_sequence,
-                    });
-                }
-            }
-            if now_ms >= self.chunk_at {
-                self.chunk_at = now_ms.saturating_add(POLL_MS);
-                if let Some(job) = self.mirror.upload_blobs.values().next() {
-                    let index = job.next;
-                    effects.push(Effect::ReadLocalBlob {
-                        descriptor: job.descriptor.clone(),
-                        index,
-                        offset: index * BLOB_CHUNK_BYTES as u64,
-                        length: meta_mesh_core::blob::chunk_plaintext_len(
-                            job.descriptor.size,
-                            index,
-                        )
-                        .expect("queued chunk exists"),
-                    });
-                }
-            }
-        }
         effects.extend(
             self.recovery
                 .iter()
@@ -1242,6 +1474,43 @@ impl Checkpoint {
                     workspace: workspace.clone(),
                 });
             }
+        }
+    }
+
+    fn schedule_mirror(&mut self, now_ms: u64, effects: &mut Vec<Effect>, send: bool, poll: bool) {
+        if self.departure.is_none() && (poll || now_ms >= self.poll_at) {
+            self.poll_at = now_ms.saturating_add(POLL_MS);
+            effects.push(Effect::Inventory {
+                after: self.mirror.scan_after(),
+            });
+        }
+        if !send {
+            return;
+        }
+        if now_ms >= self.upload_at
+            && let Some((id, upload)) = self.mirror.outbox.first_key_value()
+            && !upload.refresh_required
+        {
+            self.upload_at = now_ms.saturating_add(POLL_MS);
+            effects.push(Effect::PutObject {
+                id: id.clone(),
+                object: upload.object.clone(),
+                observed_sequence: upload.observed_sequence,
+                change_hashes: upload.change_hashes.clone(),
+            });
+        }
+        if now_ms >= self.chunk_at
+            && let Some(job) = self.mirror.upload_blobs.values().next()
+        {
+            self.chunk_at = now_ms.saturating_add(POLL_MS);
+            let index = job.next;
+            effects.push(Effect::ReadLocalBlob {
+                descriptor: job.descriptor.clone(),
+                index,
+                offset: index * BLOB_CHUNK_BYTES as u64,
+                length: meta_mesh_core::blob::chunk_plaintext_len(job.descriptor.size, index)
+                    .expect("queued chunk exists"),
+            });
         }
     }
 }

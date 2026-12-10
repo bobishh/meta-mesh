@@ -18,7 +18,7 @@ mod proposal;
 mod receive;
 
 pub use peer::{
-    verify_received_owner_attested_peer_history_baseline,
+    verify_peer_history_frontier, verify_received_owner_attested_peer_history_baseline,
     verify_received_owner_attested_peer_history_baseline_with_policy,
 };
 pub use receive::{

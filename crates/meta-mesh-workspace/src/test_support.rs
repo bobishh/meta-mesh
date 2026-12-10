@@ -160,6 +160,7 @@ pub fn workspace_config(participant: &Participant, device: &str, mirror: bool) -
             scope_id: "rusty".into(),
             key_epoch: 1,
             key: [17; 32],
+            history: Default::default(),
         }),
         archive_authority: None,
     }
