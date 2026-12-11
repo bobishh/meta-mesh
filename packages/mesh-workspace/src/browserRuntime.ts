@@ -78,7 +78,8 @@ type WorkspaceResult<S, P> = { checkpoint: string; effects: Effect[]; state: S; 
   rejection: string | null; transferAllowed: boolean; peerEndpoints: string[]; prepared: PreparedCommand | null; editorDocument?: number[]; editorHeads?: string[];
   editorProofs?: unknown[]; historyLineage?: WorkspaceHistoryBaseline[];
   historyBaselineId?: string | null;
-  mirror?: { hasPendingReads: boolean; hasPendingWrites: boolean; hasPendingBlobs: boolean; uploadedBlobs?: string[] } | null; peerBatch?: PeerBatch }
+  mirror?: { hasPendingReads: boolean; hasPendingWrites: boolean; hasPendingBlobs: boolean;
+    uploadedBlobs?: string[]; archiveRoute?: string } | null; peerBatch?: PeerBatch }
 
 type PeerBatch = { id: string; frame: unknown }
 type PeerRequest = { protocol: string; handshake: { workspaceId: string } } & (PeerBatch | { after: string | null } | PeerBlobRange)
@@ -206,14 +207,16 @@ export class BrowserWorkspaceRuntime<S, P = never> {
   }
 
   /** One bounded pass over the configured Rusty scope. */
-  async syncMirror(send = true): Promise<{ checked: boolean; complete: boolean; unavailableBlobs: ReadonlySet<string> }> {
+  async syncMirror(send = true) {
     let checked = false
     let complete = false
+    let archive: { baselineId: string; route: string } | undefined
     const unavailableBlobs = new Set<string>()
     for (let batch = 0; batch < 16; batch++) {
       const scheduled = await this.transition(() => ({ type: "dispatch", event: { type: "tickMirror", send } }))
       const completed = await this.drive(scheduled, true, unavailableBlobs)
-      const status = (await this.inspect()).mirror
+      const { mirror: status, historyBaselineId } = await this.inspect()
+      archive = historyBaselineId && status?.archiveRoute ? { baselineId: historyBaselineId, route: status.archiveRoute } : undefined
       if (!status || !completed.length) break
       const empty = completed.some(event => event.type === "mirrorInventory" && Array.isArray(event.entries) && !event.entries.length)
       checked = empty && !status.hasPendingReads
@@ -221,7 +224,7 @@ export class BrowserWorkspaceRuntime<S, P = never> {
       if (complete && (!send || !status.hasPendingBlobs || unavailableBlobs.size)) break
       if (empty && completed.length === 1) break
     }
-    return { checked, complete, unavailableBlobs }
+    return { checked, complete, unavailableBlobs, archive }
   }
 
   async confirmedMirrorBlobs(): Promise<ReadonlySet<string>> {

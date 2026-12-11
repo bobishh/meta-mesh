@@ -548,24 +548,65 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
         recovered.project_state().unwrap().as_deref(),
         Some("original")
     );
+    let baseline = recovered.history_baseline_id().unwrap().to_owned();
+    recovered
+        .dispatch(
+            Event::MirrorSnapshot {
+                baseline,
+                route: "portable archive route".into(),
+            },
+            NOW_MS,
+        )
+        .unwrap();
+    let object = recovered
+        .state
+        .mirror
+        .outbox
+        .values()
+        .find_map(|upload| {
+            match recovered
+                .scope()
+                .unwrap()
+                .open(upload.object.clone())
+                .unwrap()
+            {
+                MirrorRecord::Snapshot {
+                    archive_route: Some(_),
+                    ..
+                } => Some(upload.object.clone()),
+                _ => None,
+            }
+        })
+        .unwrap();
+    recovered.state.mirror.archive_route = None;
+    recovered
+        .dispatch(
+            Event::MirrorObject {
+                sequence: 1,
+                object,
+            },
+            NOW_MS,
+        )
+        .unwrap();
     let obsolete = recovered
         .scope()
         .unwrap()
         .seal(&MirrorRecord::Snapshot {
             frame: old_snapshot,
             baselines: vec![],
+            archive_route: None,
         })
         .unwrap();
     recovered
         .dispatch(
             Event::MirrorObject {
-                sequence: 1,
+                sequence: 2,
                 object: obsolete,
             },
             NOW_MS,
         )
         .unwrap();
-    assert_eq!(recovered.mirror_cursor(), 1);
+    assert_eq!(recovered.mirror_cursor(), 2);
     assert_eq!(
         recovered.project_state().unwrap().as_deref(),
         Some("original")
@@ -577,6 +618,10 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
         NOW_MS,
     )
     .unwrap();
+    assert_eq!(
+        recovered.state.mirror.archive_route.as_deref(),
+        Some("portable archive route")
+    );
     recovered
         .submit(
             &"verified tail".into(),

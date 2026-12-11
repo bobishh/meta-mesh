@@ -42,6 +42,7 @@ use pairing::KeeperPairing;
 use replica::Replica;
 
 const POLL_MS: u64 = 10_000;
+const MAX_ARCHIVE_ROUTE_BYTES: usize = 256 * 1024;
 
 /// Trusted workspace configuration from joining or creating the workspace.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -103,7 +104,13 @@ pub enum Event {
     FlushPeer {
         endpoint: String,
     },
-    MirrorSnapshot,
+    MirrorSnapshot {
+        /// Opaque application archive route for the current verified baseline.
+        #[serde(default)]
+        route: String,
+        #[serde(default)]
+        baseline: String,
+    },
     MirrorDetached,
     MirrorRekey {
         previous_epoch: u64,
@@ -873,7 +880,15 @@ where
                     .ok_or("Workspace peer route is no longer admitted")?;
                 effects.extend(next.delivery.next_send(device, &endpoint));
             }
-            Event::MirrorSnapshot => {
+            Event::MirrorSnapshot { baseline, route } => {
+                if !route.is_empty() {
+                    if self.history_baseline_id() != Some(&baseline)
+                        || route.len() > MAX_ARCHIVE_ROUTE_BYTES
+                    {
+                        return Err("Invalid workspace mirror archive route".into());
+                    }
+                    next.mirror.archive_route = Some(route);
+                }
                 next.queue_snapshot(self.scope()?)?;
             }
             Event::MirrorDetached => {
@@ -962,9 +977,13 @@ where
                 if sequence <= next.mirror.scan_after() {
                     return Ok(effects);
                 }
-                let (mut frame, baselines) = match self.scope()?.open(object)? {
-                    MirrorRecord::Delta { frame } => (frame, vec![]),
-                    MirrorRecord::Snapshot { frame, baselines } => (frame, baselines),
+                let (mut frame, baselines, route) = match self.scope()?.open(object)? {
+                    MirrorRecord::Delta { frame } => (frame, vec![], None),
+                    MirrorRecord::Snapshot {
+                        frame,
+                        baselines,
+                        archive_route,
+                    } => (frame, baselines, archive_route),
                 };
                 let lineage = if baselines.is_empty() {
                     &frame.baselines
@@ -972,6 +991,13 @@ where
                     &baselines
                 };
                 archive = self.activate_lineage(&mut next, lineage, now_ms)?;
+                if let Some(route) = route
+                    && route.len() <= MAX_ARCHIVE_ROUTE_BYTES
+                    && !baselines.is_empty()
+                    && baselines.len() == next.baselines.len()
+                {
+                    next.mirror.archive_route = Some(route);
+                }
                 let active_archive = archive.as_ref().unwrap_or(&self.archive);
                 let had_changes = !frame.changes.is_empty();
                 if let Some(basis) = active_archive.verified() {
@@ -1283,6 +1309,7 @@ where
     ) -> Result<Archive, String> {
         let start = next.baselines.len();
         next.baselines.extend_from_slice(additional);
+        next.mirror.archive_route = None;
         let trust = self.config.archive_authority.as_ref();
         let policy = self.app.policy_id();
         let first = Archive::restore(&next.baselines[..start + 1], trust, policy)?;
@@ -1484,6 +1511,7 @@ impl Checkpoint {
         let record = MirrorRecord::Snapshot {
             frame,
             baselines: self.baselines.clone(),
+            archive_route: self.mirror.archive_route.clone(),
         };
         let object = scope.seal(&record)?;
         let id = format!("snapshot-{}", object.nonce);

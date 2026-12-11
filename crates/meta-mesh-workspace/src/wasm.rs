@@ -122,6 +122,8 @@ struct MirrorProgress<'a> {
     has_pending_writes: bool,
     has_pending_blobs: bool,
     uploaded_blobs: &'a std::collections::BTreeSet<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archive_route: Option<&'a str>,
 }
 
 pub fn evaluate<A>(
@@ -323,6 +325,7 @@ where
             has_pending_writes: !engine.state.mirror.outbox.is_empty(),
             has_pending_blobs: !engine.state.mirror.upload_blobs.is_empty(),
             uploaded_blobs: &engine.state.mirror.uploaded_blobs,
+            archive_route: engine.state.mirror.archive_route.as_deref(),
         }),
         peer_batch,
     })

@@ -42,6 +42,8 @@ pub(crate) enum MirrorRecord {
     Snapshot {
         frame: Changes,
         baselines: Vec<HistoryBaseline>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archive_route: Option<String>,
     },
 }
 
@@ -150,6 +152,8 @@ impl MirrorScope {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Mirror {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) archive_route: Option<String>,
     pub(crate) cursor: u64,
     pub(crate) outbox: BTreeMap<String, MirrorUpload>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
