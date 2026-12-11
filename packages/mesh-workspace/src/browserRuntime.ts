@@ -12,6 +12,8 @@ export type { WorkspacePeerBlobAccess } from "./workspaceBlobTransfer"
 
 const protocol = "meta-mesh-workspace/1"
 const maxFrameBytes = 16 * 1024 * 1024
+const maxPeerAckBytes = 4 * 1024
+const peerAckTimeoutMs = 8_000
 const encoder = new TextEncoder()
 const decoder = new TextDecoder("utf-8", { fatal: true })
 const peerPrefix = encoder.encode(`{"protocol":"${protocol}"`)
@@ -138,6 +140,7 @@ export class BrowserWorkspaceRuntime<S, P = never> {
   private timer?: ReturnType<typeof setInterval>
   private channel?: BroadcastChannel
   private polling = false
+  private readonly scheduledPeerSends = new Set<string>()
   private readonly blobOutboards = new Map<string, Uint8Array>()
   private activeBlobTransfers = 0
 
@@ -202,8 +205,25 @@ export class BrowserWorkspaceRuntime<S, P = never> {
 
   async dispatch(event: WorkspaceEvent): Promise<S> {
     const result = await this.transition(() => ({ type: "dispatch", event }))
+    if (event.type === "tickPeers") {
+      result.effects = result.effects.filter(effect => {
+        if (effect.type !== "sendPeer") return true
+        this.startScheduledPeerSend(result, effect)
+        return false
+      })
+    }
     await this.drive(result)
     return result.state
+  }
+
+  private startScheduledPeerSend(result: WorkspaceResult<S, P>, effect: Extract<Effect, { type: "sendPeer" }>) {
+    // Let polling continue while a device is offline. Its next batch still
+    // waits for a new tick after this attempt records its durable ACK or fails.
+    if (this.scheduledPeerSends.has(effect.device)) return
+    this.scheduledPeerSends.add(effect.device)
+    void this.drive({ ...result, effects: [effect] })
+      .finally(() => { this.scheduledPeerSends.delete(effect.device) })
+      .catch(() => {})
   }
 
   /** One bounded pass over the configured Rusty scope. */
@@ -371,7 +391,7 @@ export class BrowserWorkspaceRuntime<S, P = never> {
   }
 
   async *readPeerBlobRange(input: BlobDescriptor, offset: number, length: number,
-    ensureCallerCurrent: () => void | Promise<void> = () => {}): BlobByteSource {
+    ensureCallerCurrent: () => void | Promise<void> = () => {}, sourceEndpoint?: string): BlobByteSource {
     const access = this.options.peerBlobs
     const descriptor = { ...validateBlobDescriptor(input) }
     const { end } = computeBlobChunkPlan(descriptor.size, offset, length)
@@ -380,7 +400,7 @@ export class BrowserWorkspaceRuntime<S, P = never> {
     const value = JSON.stringify(descriptor)
     const failures: unknown[] = []
     let cursor = offset
-    const endpoints = [...(await this.inspect()).peerEndpoints]
+    const endpoints = (await this.inspect()).peerEndpoints.filter(endpoint => sourceEndpoint === undefined || endpoint === sourceEndpoint)
     const retried = new Set<string>()
     for (const endpoint of endpoints) {
       const ensureCurrent = async () => {
@@ -541,7 +561,9 @@ export class BrowserWorkspaceRuntime<S, P = never> {
     try {
       await stream.send(encoder.encode(JSON.stringify({ protocol, handshake: this.options.handshake(), ...request })))
       await stream.closeSend()
-      return await readFrame(stream) as T
+      // Pushes return only the durable batch ID. A full-size ACK reservation
+      // can block an incoming batch on the same endpoint's ingress budget.
+      return await ("id" in request ? readPeerAcknowledgement(stream) : readFrame(stream)) as T
     } catch (error) {
       await stream.reset?.()
       throw error
@@ -609,7 +631,16 @@ export class BrowserWorkspaceRuntime<S, P = never> {
 
 }
 
-async function readFrame(stream: MeshStream): Promise<unknown> {
+async function readFrame(stream: MeshStream, maximumBytes = maxFrameBytes): Promise<unknown> {
   if (!stream.readRaw) throw new Error("Workspace RPC requires bounded raw streams")
-  return JSON.parse(decoder.decode(await stream.readRaw(maxFrameBytes)))
+  return JSON.parse(decoder.decode(await stream.readRaw(maximumBytes)))
+}
+
+async function readPeerAcknowledgement(stream: MeshStream): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Workspace journal acknowledgement timed out")), peerAckTimeoutMs)
+  })
+  try { return await Promise.race([readFrame(stream, maxPeerAckBytes), deadline]) }
+  finally { clearTimeout(timer) }
 }
