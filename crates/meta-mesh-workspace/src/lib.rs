@@ -990,6 +990,7 @@ where
                 } else {
                     &baselines
                 };
+                let carries_history = !lineage.is_empty();
                 archive = self.activate_lineage(&mut next, lineage, now_ms)?;
                 if let Some(route) = route
                     && route.len() <= MAX_ARCHIVE_ROUTE_BYTES
@@ -1030,7 +1031,7 @@ where
                 next.mirror.waiting.insert(sequence, hashes);
                 next.resolve_admission(&plan, self.config.mirror.as_ref())?;
                 let mut frame = frame;
-                if archive.is_some() {
+                if carries_history {
                     frame.baselines.clone_from(&next.baselines);
                 }
                 if !had_changes || !frame.changes.is_empty() || frame.departure.is_some() {

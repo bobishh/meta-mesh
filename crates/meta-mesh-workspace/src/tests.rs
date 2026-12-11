@@ -59,6 +59,37 @@ fn a_device_bootstrapped_from_signed_history_can_seed_another_peer() {
 }
 
 #[test]
+fn a_batch_admits_reordered_changes_and_ignores_duplicates() {
+    let (writer, device) = identity(1, 2);
+    let config = workspace_config(&writer, &device, false);
+    let snapshot = snapshot(&writer);
+    let mut origin =
+        WorkspaceEngine::new(TextAuthority::<0>, config, snapshot.clone(), NOW_MS).unwrap();
+    for title in ["first", "second", "third"] {
+        origin
+            .submit(&title.into(), &writer, CommitOptions::default(), NOW_MS)
+            .unwrap();
+    }
+
+    let mut frame = origin.state.replica.export().unwrap();
+    let last = frame.changes.pop().unwrap();
+    frame.changes.splice(..0, [last.clone(), last]);
+    let mut receiver = Replica::new(snapshot);
+    receiver
+        .receive_frames(
+            &[frame],
+            &mut TextAuthority::<0>,
+            &Archive::default(),
+            NOW_MS,
+        )
+        .unwrap();
+    let mut received = AutoCommit::load(&receiver.admitted).unwrap();
+    let mut expected = AutoCommit::load(origin.admitted_document()).unwrap();
+
+    assert_eq!(received.get_heads(), expected.get_heads());
+}
+
+#[test]
 fn a_fresh_peer_can_pull_a_durable_batch_only_at_its_signed_endpoint() {
     let (writer, writer_device) = identity(1, 2);
     let (reader, reader_device) = member(&writer, 3, 4, "visitor");
@@ -579,6 +610,7 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
         })
         .unwrap();
     recovered.state.mirror.archive_route = None;
+    let delivery_before_reread = recovered.state.delivery.journal.clone();
     recovered
         .dispatch(
             Event::MirrorObject {
@@ -588,6 +620,10 @@ fn owner_attested_peer_archive_recovers_baseline_and_admits_tail_after_restart()
             NOW_MS,
         )
         .unwrap();
+    assert_eq!(
+        recovered.state.delivery.journal, delivery_before_reread,
+        "rereading a compacted snapshot must not advertise its genesis without the signed baseline"
+    );
     let obsolete = recovered
         .scope()
         .unwrap()

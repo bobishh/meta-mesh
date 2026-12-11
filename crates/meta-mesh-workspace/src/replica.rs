@@ -242,24 +242,28 @@ impl Replica {
         let mut staged = BTreeMap::new();
         let mut received = BTreeSet::new();
         let mut new_hashes = BTreeSet::new();
+        let mut batch = Vec::new();
         for bytes in frames.iter().flat_map(|frame| &frame.changes) {
             let change = Change::try_from(bytes.as_slice()).map_err(|error| error.to_string())?;
             let hash = change.hash().to_string();
-            received.insert(hash.clone());
-            if raw.get_change_by_hash(&change.hash()).is_none() {
-                new_hashes.insert(hash.clone());
-                if change
-                    .deps()
-                    .iter()
-                    .all(|dep| raw.get_change_by_hash(dep).is_some())
-                {
-                    raw.apply_changes([change])
-                        .map_err(|error| error.to_string())?;
-                } else {
-                    staged.insert(hash, change);
-                }
+            if !received.insert(hash.clone()) || raw.get_change_by_hash(&change.hash()).is_some() {
+                continue;
+            }
+            let ready = change.deps().iter().all(|dep| {
+                let encoded = dep.to_string();
+                new_hashes.contains(&encoded) && !staged.contains_key(&encoded)
+                    || raw.get_change_by_hash(dep).is_some()
+            });
+            new_hashes.insert(hash.clone());
+            if ready {
+                batch.push(change);
+            } else {
+                staged.insert(hash, change);
             }
         }
+        // Applying the causal prefix as a batch lets Automerge share insertion work.
+        raw.apply_changes(batch)
+            .map_err(|error| error.to_string())?;
         for bytes in &self.pending {
             let change = Change::try_from(bytes.as_slice()).map_err(|error| error.to_string())?;
             if raw.get_change_by_hash(&change.hash()).is_none() {
@@ -270,22 +274,19 @@ impl Replica {
         // checkpointing an incomplete frame never depends on that queue's format.
         loop {
             let ready: Vec<_> = staged
-                .iter()
-                .filter(|(_, change)| {
+                .extract_if(.., |_, change| {
                     change
                         .deps()
                         .iter()
                         .all(|hash| raw.get_change_by_hash(hash).is_some())
                 })
-                .map(|(hash, _)| hash.clone())
+                .map(|(_, change)| change)
                 .collect();
             if ready.is_empty() {
                 break;
             }
-            for hash in ready {
-                raw.apply_changes([staged.remove(&hash).expect("ready change exists")])
-                    .map_err(|error| error.to_string())?;
-            }
+            raw.apply_changes(ready)
+                .map_err(|error| error.to_string())?;
         }
         let mut proofs = BTreeMap::<_, Vec<_>>::new();
         for proof in &self.proofs {
