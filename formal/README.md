@@ -45,6 +45,10 @@ transfers absent, grant-A, and grant-B provenance variants for one signed
 identity. Legacy mode accepts a unique proof and explicitly rejects ambiguous
 provenance; mode mismatch and conflicting signed identities reject before
 transfer. The drop-variant and early-completion mutants must violate safety.
+The upgrade scenario also checks that an accepted transfer eventually
+completes. Both pages must remain deliverable and the receiver must service
+continuously enabled steps, even if it gets replays. The completion-drop
+mutant must still receive both pages and then fail the liveness check.
 Replay is set-idempotent. Labels stand for already parsed values: this model
 does not model or establish cryptographic validity or runtime conformance.
 

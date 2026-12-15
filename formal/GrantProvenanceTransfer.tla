@@ -4,7 +4,7 @@ EXTENDS Naturals, FiniteSets
 CONSTANTS SourceVariants, PageOne, PageTwo,
           ConfiguredManifestMode, ConfiguredRequestMode,
           DropProvenanceVariant, AllowEarlyCompletion,
-          AllowMissingVariantCompletion
+          AllowMissingVariantCompletion, DropTransferCompletion
 
 Stages == {"new", "manifest", "transferring", "complete", "rejected"}
 Modes == {"none", "legacy", "upgraded"}
@@ -109,7 +109,7 @@ ReplayFirstPage ==
   /\ UNCHANGED <<stage, manifestMode, requestMode, cursor, manifestVariants, requestVariants, outcome>>
 
 CompleteTransfer ==
-  /\ stage = "transferring"
+  /\ stage = "transferring" /\ ~DropTransferCompletion
   /\ IF AllowEarlyCompletion
         THEN cursor >= 1
         ELSE /\ cursor = 2
@@ -127,6 +127,13 @@ Next ==
     \/ ReplayFirstPage \/ CompleteTransfer \/ TerminalStutter
 
 Spec == Init /\ [][Next]_vars
+
+\* Once accepted, pages and the receiver's completion step remain serviceable.
+\* Replaying an earlier page may delay an enabled step but cannot starve it.
+FairSpec == Spec /\ WF_vars(DeliverFirstPage) /\ WF_vars(DeliverSecondPage)
+                 /\ WF_vars(CompleteTransfer)
+
+AcceptedTransferEventuallyCompletes == (stage = "transferring") ~> (stage = "complete")
 
 TypeOK ==
   /\ stage \in Stages

@@ -60,19 +60,20 @@ run_expected_failure() {
   module=$1
   config=$2
   label=$3
+  expected_error=${4:-Invariant Safety is violated}
   output=$(mktemp "${TMPDIR:-/tmp}/meta-mesh-tlc.XXXXXX")
   metadata=$(mktemp -d "${TMPDIR:-/tmp}/meta-mesh-tlc-state.XXXXXX")
   if "$JAVA" -XX:+UseParallelGC -cp "$TOOLS_JAR" tlc2.TLC \
       -cleanup -deadlock -noGenerateSpecTE -metadir "$metadata" -workers auto \
       -config "$ROOT/$config.cfg" \
       "$ROOT/$module.tla" >"$output" 2>&1; then
-    printf 'Expected the %s mutation to violate an invariant, but TLC passed.\n' "$label" >&2
+    printf 'Expected the %s mutation to fail with %s, but TLC passed.\n' "$label" "$expected_error" >&2
     cat "$output" >&2
     rm -f "$output"
     rm -rf "$metadata"
     exit 1
   fi
-  if ! grep -q 'Invariant Safety is violated' "$output"; then
+  if ! grep -Fq "Error: $expected_error" "$output"; then
     printf 'The %s mutation failed for an unexpected reason.\n' "$label" >&2
     cat "$output" >&2
     rm -f "$output"
@@ -94,6 +95,8 @@ run_expected_failure SessionGenerations SessionGenerations_stale_cleanup "stale 
 run_expected_failure SessionGenerations SessionGenerations_collapsed_tabs "same-device tabs collapse to one session key"
 
 run_pass GrantProvenanceTransfer GrantProvenanceUpgrade
+run_expected_failure GrantProvenanceTransfer GrantProvenanceDropsCompletion \
+  "accepted grant transfer never completes" "Temporal properties were violated"
 run_pass GrantProvenanceTransfer GrantProvenanceLegacyUnique
 run_pass GrantProvenanceTransfer GrantProvenanceLegacyAmbiguous
 run_pass GrantProvenanceTransfer GrantProvenanceIdentityConflict
