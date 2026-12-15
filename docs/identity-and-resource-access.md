@@ -126,6 +126,11 @@ binds this status and its entries. An application may start a new catalog flow
 only for `empty`; `unavailable` keeps local work intact and exposes a retryable
 state.
 
+For a Rusty service that advertises paginated catalog lookup, the SDK signs each
+page request and verifies the returned cursor and page before requesting more.
+The page size does not limit the stored catalog. The signed application approval
+continues to bound its total encrypted bytes.
+
 When the application requests a bootstrap during ordinary sign-in, the returned
 envelope SHALL bind the exact application origin, person ID, app device ID,
 original sign-in challenge, bootstrap revision and expiry. The SDK owns envelope

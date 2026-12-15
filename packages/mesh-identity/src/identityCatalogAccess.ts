@@ -7,7 +7,7 @@ import { authorizeIdentityDataDevice, authorizeIdentityDevice, canonicalizeJson,
 import { normalizeIdentityRustyServicePins, type IdentityRustyServicePin } from "./identityProfile"
 import type { DeviceAuthorizationRequest } from "./deviceAuthorization"
 
-export const maxIdentityCatalogAccessEntries = 8
+const maxApprovalCiphertextBytes = 64 * 1024
 export const maxIdentityCatalogAccessBytes = 8 * 1024
 const maxOpaqueAccessBytes = maxIdentityCatalogAccessBytes
 const maxCiphertextBytes = 16 * 1024
@@ -199,12 +199,12 @@ export async function createIdentityCatalogAccessApprovalEntries(
   approvedPersonId: string,
   approvedServicePins: readonly IdentityRustyServicePin[],
 ): Promise<IdentityCatalogAccessApprovalEntry[]> {
-  if (grants.length > maxIdentityCatalogAccessEntries) throw new Error("Too many Identity catalog access grants")
   if (request.personId !== null && request.personId !== approvedPersonId) {
     throw new Error("Identity catalog access grant does not match this app request")
   }
   const entries: IdentityCatalogAccessApprovalEntry[] = []
   const unique = new Set<string>()
+  let totalCiphertextBytes = 0
   for (const grant of grants) {
     const stored = verifiedGrantValues.get(grant as object)
     if (!stored || stored.binding.personId !== approvedPersonId ||
@@ -224,6 +224,10 @@ export async function createIdentityCatalogAccessApprovalEntries(
       expiresAt: request.expiresAt,
     }
     const ciphertext = await sealIdentityCatalogAccessForApplication(stored.access, binding, request.devicePublicKey)
+    totalCiphertextBytes += fromBase64Url(ciphertext).byteLength
+    if (totalCiphertextBytes > maxApprovalCiphertextBytes) {
+      throw new Error("Identity catalog access grants exceed the approval size limit")
+    }
     const entry: IdentityCatalogAccessApprovalEntry = {
       serviceId: binding.serviceId,
       catalogId: binding.catalogId,
@@ -239,9 +243,6 @@ export async function createIdentityCatalogAccessApprovalEntries(
     entries.push(entry)
   }
   entries.sort((left, right) => compareOrdinal(`${left.serviceId}\n${left.catalogId}`, `${right.serviceId}\n${right.catalogId}`))
-  if (entries.reduce((sum, entry) => sum + fromBase64Url(entry.ciphertext).byteLength, 0) > 64 * 1024) {
-    throw new Error("Identity catalog access grants exceed the approval size limit")
-  }
   return entries
 }
 
@@ -288,7 +289,7 @@ export async function verifyIdentityCatalogAccessApprovalEntries(
 ): Promise<IdentityCatalogAccessApproval> {
   if (!isRecord(approvalValue) || !hasExactKeys(approvalValue, ["status", "entries"]) ||
       !["ready", "empty", "unavailable"].includes(String(approvalValue.status)) ||
-      !Array.isArray(approvalValue.entries) || approvalValue.entries.length > maxIdentityCatalogAccessEntries ||
+      !Array.isArray(approvalValue.entries) ||
       (request.personId !== null && request.personId !== approvedPersonId)) {
     throw new Error("Invalid Identity catalog access approval list")
   }
@@ -317,6 +318,9 @@ export async function verifyIdentityCatalogAccessApprovalEntries(
       throw new Error("Invalid Identity catalog access approval ciphertext")
     }
     totalCiphertextBytes += ciphertextLength
+    if (totalCiphertextBytes > maxApprovalCiphertextBytes) {
+      throw new Error("Identity catalog access grants exceed the approval size limit")
+    }
     const key = `${value.serviceId}\n${value.catalogId}`
     if (seen.has(key) || (previousKey && compareOrdinal(previousKey, key) >= 0)) {
       throw new Error("Identity catalog access approval entries are duplicated or unsorted")
@@ -325,7 +329,6 @@ export async function verifyIdentityCatalogAccessApprovalEntries(
     previousKey = key
     verified.push(value as unknown as IdentityCatalogAccessApprovalEntry)
   }
-  if (totalCiphertextBytes > 64 * 1024) throw new Error("Identity catalog access grants exceed the approval size limit")
   if ((status === "ready") !== (verified.length > 0) || (status !== "ready" && verified.length > 0)) {
     throw new Error("Identity catalog access status does not match its entries")
   }

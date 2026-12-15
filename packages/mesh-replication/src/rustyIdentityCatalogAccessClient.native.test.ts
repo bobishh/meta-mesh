@@ -36,6 +36,77 @@ import {
 
 const rustyBinary = process.env.TINCANBAN_RUSTY_BINARY
 
+it.skipIf(!rustyBinary)("publishes and opens ten approved app devices' catalogs through a real Rusty", async () => {
+  const owner = (await createRecoverableIdentity("better", "Catalog owner")).profile
+  const directory = await mkdtemp(resolve(tmpdir(), "mesh-paged-catalog-"))
+  const port = await unusedLoopbackPort()
+  const origin = `http://127.0.0.1:${port}`
+  const applicationOrigin = "https://boards.example"
+  let child: ChildProcess | undefined
+  try {
+    child = await startRusty(directory, port)
+    const { serviceId, servicePublicKey } = await discoverRustyService(origin)
+    const initial = emptyIdentityProfileState(owner.identity.personId)
+    const pin = await createIdentityRustyServicePinOperation(owner, initial,
+      { origin, serviceId, servicePublicKey }, [owner.certificate])
+    const profileState = await readIdentityProfileState({ ...initial, operations: [pin] }, owner.identity, [owner.certificate])
+    const publishers = await Promise.all(Array.from({ length: 10 }, async (_, index) => {
+      const { profile: key } = await createRecoverableIdentity("better", `Browser ${index}`)
+      const request = await createDeviceAuthorizationRequest(key, {
+        applicationOrigin, challenge: index.toString(16).padStart(64, "0"), expiresAt: Date.now() + 90_000,
+        personId: null, includeIdentityCatalogAccess: true,
+      })
+      const approval = await createDeviceAuthorizationApproval(owner, request, {
+        applicationOrigin, challenge: request.payload.challenge, certificates: [owner.certificate],
+        profileState, revocations: [], includeProfileState: true,
+      })
+      const profile: LocalProfile = { identity: owner.identity, device: key.device, certificate: approval.certificate,
+        privateKeys: { devicePrivateKey: key.privateKeys.devicePrivateKey } }
+      return { index, profile, approval }
+    }))
+    const certificates = [owner.certificate, ...publishers.map(({ approval }) => approval.certificate)]
+    const view = await createIdentityAuthorityView(owner.identity, { certificates, revocations: [] }, profileState)
+    await publishRustyIdentityAuthorityView({ origin, servicePublicKey,
+      identity: owner.identity, deviceId: owner.device.deviceId, devicePublicKey: owner.device.publicKey,
+      view, signAuthorization: payload => signEnvelope(owner.privateKeys.devicePrivateKey, payload, owner.device.deviceId),
+    })
+    const { journal } = createMemoryJournal()
+    const encoder = new TextEncoder()
+    for (const { index, profile, approval } of publishers) {
+      await publishRustyIdentityCatalogAccess({ origin, servicePublicKey, journal, applicationOrigin,
+        publisher: profile, currentAuthorityView: view, retainedAuthorization: approval,
+        catalogId: `catalog-${index}`, access: encoder.encode(`access-${index}`),
+      })
+    }
+    const cursors: (string | null)[] = []
+    const grants = await requestRustyIdentityCatalogAccess({ manager: owner, currentAuthorityView: view,
+      profileState, applicationOrigin, fetcher: async (input, init) => {
+        if (new URL(String(input)).pathname.endsWith("/catalog-access/request")) {
+          const request = JSON.parse(String(init?.body)) as { payload: { afterCatalogId: string | null } }
+          cursors.push(request.payload.afterCatalogId)
+        }
+        return fetch(input, init)
+      } })
+    expect(cursors).toEqual([null, "catalog-7"])
+    expect(grants).toHaveLength(publishers.length)
+    const target = publishers[0]!.profile
+    const request = await createDeviceAuthorizationRequest(target, {
+      applicationOrigin, challenge: "a".repeat(64), expiresAt: Date.now() + 90_000,
+      personId: owner.identity.personId, includeIdentityCatalogAccess: true,
+    })
+    const approval = await createDeviceAuthorizationApproval(owner, request, {
+      applicationOrigin, challenge: request.payload.challenge, certificates, profileState, revocations: [],
+      includeProfileState: true, identityCatalogAccess: grants,
+    })
+    const opened = await openApprovedIdentityCatalogAccess(approval, request, target)
+    const decoder = new TextDecoder()
+    expect(opened.entries.map(entry => decoder.decode(entry.access))).toEqual(publishers.map(({ index }) => `access-${index}`))
+  } finally {
+    if (child) await stopRusty(child)
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 120_000)
+
 // This scenario starts the debug service twice. Each startup and SDK request retains its own deadline.
 it.skipIf(!rustyBinary)("Given a rootless Identity manager and a fresh Rusty, when the manager registers its view and Rusty restarts, then catalog sign-in remains authorized", async () => {
   const owner = (await createRecoverableIdentity("better", "Owner")).profile
