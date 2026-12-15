@@ -11,11 +11,10 @@ import { discoverRustyService, type RustyFetch } from "./rustyDiscovery"
 import { rustyOrigin } from "./rustyReplica"
 
 const encoder = new TextEncoder()
-const maxEntries = 8
+const maxPageEntries = 8
 const maxResponseBytes = 384 * 1024
 const maxCiphertextBytes = 48 * 1024
 const maxPublishedCiphertextBytes = 16 * 1024
-const maxPublishedCiphertextTotal = 64 * 1024
 const catalogAccessPendingRetryBudgetMs = 25_000
 const catalogAccessPendingRetryDelaysMs = [1_000, 2_000, 4_000, 4_000, 4_000, 4_000, 4_000] as const
 const publishDomain = "MESH-IDENTITY-CATALOG-ACCESS-PUBLISH/1"
@@ -41,7 +40,6 @@ export type RustyIdentityCatalogAccessPublishReceipt = SignedEnvelope<{
 
 export type RustyIdentityCatalogAccessRequestPayload = {
   kind: "mesh-identity-catalog-access-list-request"
-  version: 1
   serviceId: string
   personId: string
   applicationOrigin: string
@@ -51,13 +49,12 @@ export type RustyIdentityCatalogAccessRequestPayload = {
   challenge: string
   issuedAt: number
   expiresAt: number
-}
+} & ({ version: 1 } | { version: 2; afterCatalogId: string | null })
 
 export type RustyIdentityCatalogAccessRequest = SignedEnvelope<RustyIdentityCatalogAccessRequestPayload>
 
 export type RustyIdentityCatalogAccessListReceipt = SignedEnvelope<{
   kind: "rusty-identity-catalog-access-list-receipt"
-  version: 1
   serviceId: string
   origin: string
   requestHash: string
@@ -70,7 +67,7 @@ export type RustyIdentityCatalogAccessListReceipt = SignedEnvelope<{
   envelopeListHash: string
   issuedAt: number
   expiresAt: number
-}>
+} & ({ version: 1 } | { version: 2; nextCatalogId: string | null })>
 
 export type IdentityCatalogAccessPublicationJournalKey = {
   serviceId: string
@@ -203,66 +200,71 @@ export async function requestRustyIdentityCatalogAccess(
   const grants: VerifiedIdentityCatalogAccessGrant[] = []
   const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis)
   for (const servicePin of servicePins) {
-    if (grants.length >= maxEntries) break
     await options.ensureCurrent?.()
     const service = await discoverRustyService(servicePin.origin, fetcher)
-    assertCatalogAccessCapability(service.capabilities)
+    const listVersion = assertCatalogAccessCapability(service.capabilities)
     if (service.serviceId !== servicePin.serviceId || service.servicePublicKey !== servicePin.servicePublicKey) {
       throw new Error("Identity catalog access service pin does not match discovery")
     }
-    const issuedAt = now()
-    if (!Number.isSafeInteger(issuedAt)) throw new Error("Invalid Identity catalog access request time")
-    const requestPayload: RustyIdentityCatalogAccessRequestPayload = {
-      kind: "mesh-identity-catalog-access-list-request", version: 1,
-      serviceId: servicePin.serviceId, personId: options.manager.identity.personId,
-      applicationOrigin: options.applicationOrigin, recipientDeviceId: options.manager.device.deviceId,
-      recipientPublicKeyId: options.manager.device.deviceId, recipientPublicKey: options.manager.device.publicKey,
-      challenge: randomNonce(), issuedAt, expiresAt: issuedAt + 120_000,
-    }
-    const request = await signEnvelope(options.manager.privateKeys.devicePrivateKey, requestPayload,
-      options.manager.device.deviceId, requestDomain)
-    if (!await verifyEnvelope(request, options.manager.device.publicKey, requestDomain)) {
-      throw new Error("Identity catalog access request signature is invalid")
-    }
-    const response = await fetchCatalogListWithPendingRetry({
-      fetcher, url: `${service.origin}/v2/identity/catalog-access/request`, request,
-      expiresAt: requestPayload.expiresAt, now, ensureCurrent: options.ensureCurrent,
-    })
-    const body = await readBoundedJson(response, maxResponseBytes, "Rusty Identity catalog access list")
-    if (!isRecord(body) || !hasExactKeys(body, ["envelopes", "receipt"]) || !Array.isArray(body.envelopes) ||
-        body.envelopes.length > maxEntries) throw new Error("Invalid Rusty Identity catalog access list response")
-    const envelopes = body.envelopes as unknown[]
-    const receipt = await verifyCatalogListReceipt({ response: body.receipt, request, envelopes,
-      servicePublicKey: service.servicePublicKey, serviceId: service.serviceId, origin: service.origin,
-      personId: options.manager.identity.personId, applicationOrigin: options.applicationOrigin,
-      recipientDeviceId: options.manager.device.deviceId, recipientPublicKeyId: options.manager.device.deviceId,
-      now,
-    })
-    void receipt
-    let totalCiphertextBytes = 0
-    let previousCatalogId = ""
-    for (const envelope of envelopes) {
-      const publication = asCatalogPublication(envelope)
-      const payload = publication.payload
-      if (payload.applicationOrigin !== options.applicationOrigin ||
-          payload.recipientDeviceId !== options.manager.device.deviceId ||
-          payload.recipientPublicKeyId !== options.manager.device.deviceId ||
-          payload.personId !== options.manager.identity.personId ||
-          payload.serviceId !== service.serviceId ||
-          (previousCatalogId && compareOrdinal(previousCatalogId, payload.catalogId) >= 0)) {
-        throw new Error("Rusty Identity catalog access list binding does not match")
+    let afterCatalogId: string | null = null
+    do {
+      const issuedAt = now()
+      if (!Number.isSafeInteger(issuedAt)) throw new Error("Invalid Identity catalog access request time")
+      const requestPayload: RustyIdentityCatalogAccessRequestPayload = {
+        kind: "mesh-identity-catalog-access-list-request",
+        ...(listVersion === 2 ? { version: 2, afterCatalogId } : { version: 1 }),
+        serviceId: servicePin.serviceId, personId: options.manager.identity.personId,
+        applicationOrigin: options.applicationOrigin, recipientDeviceId: options.manager.device.deviceId,
+        recipientPublicKeyId: options.manager.device.deviceId, recipientPublicKey: options.manager.device.publicKey,
+        challenge: randomNonce(), issuedAt, expiresAt: issuedAt + 120_000,
       }
-      previousCatalogId = payload.catalogId
-      const ciphertextBytes = fromBase64Url(payload.ciphertext).byteLength
-      if (ciphertextBytes > maxPublishedCiphertextBytes) throw new Error("Rusty Identity catalog entry exceeds its size limit")
-      totalCiphertextBytes += ciphertextBytes
-      if (totalCiphertextBytes > maxPublishedCiphertextTotal) throw new Error("Rusty Identity catalog list exceeds its size limit")
-      grants.push(await verifyAndOpenRustyIdentityCatalogAccessPublication(publication, {
-        servicePin, applicationOrigin: options.applicationOrigin, recipient: options.manager,
-        currentAuthorityView: options.currentAuthorityView,
-      }))
-    }
-    if (grants.length > maxEntries) throw new Error("Too many Identity catalog access grants")
+      const request = await signEnvelope(options.manager.privateKeys.devicePrivateKey, requestPayload,
+        options.manager.device.deviceId, requestDomain)
+      if (!await verifyEnvelope(request, options.manager.device.publicKey, requestDomain)) {
+        throw new Error("Identity catalog access request signature is invalid")
+      }
+      const response = await fetchCatalogListWithPendingRetry({
+        fetcher, url: `${service.origin}/v2/identity/catalog-access/request`, request,
+        expiresAt: requestPayload.expiresAt, now, ensureCurrent: options.ensureCurrent,
+      })
+      const body = await readBoundedJson(response, maxResponseBytes, "Rusty Identity catalog access list")
+      if (!isRecord(body) || !hasExactKeys(body, ["envelopes", "receipt"]) || !Array.isArray(body.envelopes) ||
+          body.envelopes.length > maxPageEntries) throw new Error("Invalid Rusty Identity catalog access list response")
+      const envelopes = body.envelopes as unknown[]
+      const receipt = await verifyCatalogListReceipt({ response: body.receipt, request, envelopes,
+        servicePublicKey: service.servicePublicKey, serviceId: service.serviceId, origin: service.origin,
+        personId: options.manager.identity.personId, applicationOrigin: options.applicationOrigin,
+        recipientDeviceId: options.manager.device.deviceId, recipientPublicKeyId: options.manager.device.deviceId,
+        now,
+      })
+      let previousCatalogId: string | null = afterCatalogId
+      for (const envelope of envelopes) {
+        const publication = asCatalogPublication(envelope)
+        const payload = publication.payload
+        if (payload.applicationOrigin !== options.applicationOrigin ||
+            payload.recipientDeviceId !== options.manager.device.deviceId ||
+            payload.recipientPublicKeyId !== options.manager.device.deviceId ||
+            payload.personId !== options.manager.identity.personId ||
+            payload.serviceId !== service.serviceId ||
+            (previousCatalogId !== null && compareOrdinal(previousCatalogId, payload.catalogId) >= 0)) {
+          throw new Error("Rusty Identity catalog access list binding does not match")
+        }
+        previousCatalogId = payload.catalogId
+        if (fromBase64Url(payload.ciphertext).byteLength > maxPublishedCiphertextBytes) {
+          throw new Error("Rusty Identity catalog entry exceeds its size limit")
+        }
+        await options.ensureCurrent?.()
+        grants.push(await verifyAndOpenRustyIdentityCatalogAccessPublication(publication, {
+          servicePin, applicationOrigin: options.applicationOrigin, recipient: options.manager,
+          currentAuthorityView: options.currentAuthorityView,
+        }))
+      }
+      const next = receipt.payload.version === 2 ? receipt.payload.nextCatalogId : null
+      if (next !== null && (!envelopes.length || next !== previousCatalogId || !/^[A-Za-z0-9_-]{1,128}$/u.test(next))) {
+        throw new Error("Rusty Identity catalog cursor does not advance through the signed page")
+      }
+      afterCatalogId = next
+    } while (afterCatalogId !== null)
   }
   return grants
 }
@@ -507,15 +509,17 @@ async function verifyCatalogListReceipt(options: {
   now: () => number
 }): Promise<RustyIdentityCatalogAccessListReceipt> {
   const receipt = snapshotSignedEnvelope(options.response)
-  if (!hasExactKeys(receipt.payload, ["kind", "version", "serviceId", "origin", "requestHash", "personId",
+  const keys = ["kind", "version", "serviceId", "origin", "requestHash", "personId",
     "applicationOrigin", "recipientDeviceId", "recipientPublicKeyId", "challenge", "envelopeCount",
-    "envelopeListHash", "issuedAt", "expiresAt"])) throw new Error("Invalid Rusty Identity catalog access list receipt")
+    "envelopeListHash", "issuedAt", "expiresAt"]
+  if (options.request.payload.version === 2) keys.push("nextCatalogId")
+  if (!hasExactKeys(receipt.payload, keys)) throw new Error("Invalid Rusty Identity catalog access list receipt")
   const payload = receipt.payload as unknown as RustyIdentityCatalogAccessListReceipt["payload"]
   const requestHash = await digest(options.request)
   const envelopeListHash = await digest(options.envelopes)
   const current = options.now()
   if (receipt.signerKeyId !== options.serviceId || !await verifyEnvelope(receipt as SignedEnvelope<{ kind: string }>, options.servicePublicKey, "RUSTY/2") ||
-      payload.kind !== "rusty-identity-catalog-access-list-receipt" || payload.version !== 1 ||
+      payload.kind !== "rusty-identity-catalog-access-list-receipt" || payload.version !== options.request.payload.version ||
       payload.serviceId !== options.serviceId || payload.origin !== options.origin ||
       payload.requestHash !== requestHash || payload.personId !== options.personId ||
       payload.applicationOrigin !== options.applicationOrigin || payload.recipientDeviceId !== options.recipientDeviceId ||
@@ -529,12 +533,13 @@ async function verifyCatalogListReceipt(options: {
   return receipt as RustyIdentityCatalogAccessListReceipt
 }
 
-function assertCatalogAccessCapability(capabilities: Record<string, unknown>): void {
+function assertCatalogAccessCapability(capabilities: Record<string, unknown>): 1 | 2 {
   const value = capabilities.identityCatalogAccess
-  if (!isRecord(value) || value.version !== 1 || value.maximumEntries !== maxEntries ||
+  if (!isRecord(value) || value.version !== 1 || value.maximumEntries !== maxPageEntries ||
       value.maximumResponseBytes !== maxResponseBytes || value.maximumCiphertextBytes !== maxCiphertextBytes) {
     throw new Error("Rusty service does not support Identity catalog access version 1")
   }
+  return value.listVersion === 2 ? 2 : 1
 }
 
 function asCatalogPublication(value: unknown): RustyIdentityCatalogAccessPublication {
