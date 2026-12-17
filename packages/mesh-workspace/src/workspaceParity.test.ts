@@ -43,10 +43,11 @@ it.skipIf(!nativeFixture)("two browser tabs commit one incoming batch and reopen
   })
   try {
     const projected: string[] = []
+    const journal = new IndexedDbWorkspaceCheckpoints(db, "workspaces", input.snapshot.workspaceId)
     const make = () => new BrowserWorkspaceRuntime<string>({
       policy, workspace: input.snapshot.workspaceId, config: input.config, initialSnapshot: input.snapshot,
       clock: () => input.steps[0].time,
-      storage: new IndexedDbWorkspaceCheckpoints(db, "workspaces", input.snapshot.workspaceId),
+      storage: journal,
       blobs: { async putStream() {}, async readRange() { return undefined } },
       connect: async () => { throw new Error("Unscheduled peer connection") },
       handshake: () => input.steps[0].request.event.handshake,
@@ -54,7 +55,21 @@ it.skipIf(!nativeFixture)("two browser tabs commit one incoming batch and reopen
     })
     await Promise.all([make().dispatch(input.steps[0].request.event), make().dispatch(input.steps[0].request.event)])
     expect(projected).toEqual(["from peer"])
-    expect(await make().projection()).toBe("from peer")
+    const runtime = make()
+    expect(await runtime.projection()).toBe("from peer")
+    const saved = await journal.read()
+    const { endpoint, handshake } = input.steps[0].request.event
+    await expect(runtime.verifyPeerRoute(endpoint, handshake.peer)).resolves.toEqual({
+      person: handshake.peer.advertisement.payload.personId, device: handshake.peer.advertisement.payload.deviceId,
+      member: handshake.peer,
+    })
+    await expect(runtime.verifyPeerRoute("another-endpoint", handshake.peer)).rejects.toThrow(/endpoint/i)
+    expect(await journal.read()).toEqual(saved)
+    const verified = JSON.parse(await policy.evaluateWorkspace(JSON.stringify(input.config), "null", saved?.bytes,
+      JSON.stringify({ type: "verifyPeerAccess", endpoint, handshake }), input.steps[0].time))
+    expect(verified.peerDevice).toBe(handshake.peer.advertisement.payload.deviceId)
+    expect(verified).not.toHaveProperty("checkpoint")
+    expect(verified).not.toHaveProperty("state")
   } finally { db.close() }
 })
 

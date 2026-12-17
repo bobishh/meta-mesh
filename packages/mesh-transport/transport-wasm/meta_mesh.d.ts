@@ -140,22 +140,6 @@ export class WasmGossipEngine {
     peerDisconnected(peer: string): any;
 }
 
-export class WasmGossipLifecycleState {
-    free(): void;
-    [Symbol.dispose](): void;
-    broadcastPlan(workspace_id: string, driver_available: boolean): any;
-    close(workspace_id: string): void;
-    closeAll(): void;
-    deliveryAction(workspace_id: string, topic: string, session_available: boolean, packet_valid: boolean): any;
-    constructor(topic_prefix?: string | null);
-    observeNeighbors(workspace_id: string, count: number): any;
-    planRebuild(raw: any): any;
-    receiveAction(workspace_id: string, driver_available: boolean, session_available: boolean): any;
-    startFailed(workspace_id: string): void;
-    started(workspace_id: string): void;
-    topic(workspace_id: string): string;
-}
-
 export class WasmIdentityCrypto {
     private constructor();
     free(): void;
@@ -206,37 +190,6 @@ export class WasmInvitations {
     static parsePairingInvite(raw: string): any;
 }
 
-export class WasmLiveWorkspaceSession {
-    free(): void;
-    [Symbol.dispose](): void;
-    abortDocument(): void;
-    acknowledgeSaved(bytes: Uint8Array): Uint8Array;
-    clearPendingTransfers(): void;
-    commitDocument(): void;
-    controlChanged(snapshot: Uint8Array): boolean;
-    controlFrames(snapshot: Uint8Array): any;
-    decodeAutomergePayload(payload: Uint8Array): any;
-    decodeControl(bytes: Uint8Array): any;
-    encode(frame_type: string, payload: Uint8Array): Uint8Array;
-    encodeAutomergeFrame(frame: any): Uint8Array;
-    encodeControl(authorization: any, chat: any, mesh: any): Uint8Array;
-    encodeOwnerWorkspaceOfferPages(payload: Uint8Array): any;
-    finishPublish(control_snapshot: Uint8Array, all_frames_sent: boolean): void;
-    generateDocument(document: Uint8Array, proof: any): Uint8Array | undefined;
-    markControlSent(snapshot: Uint8Array): void;
-    constructor(workspace_id: string, secret: string);
-    prepareControlPublish(authorization: any, chat: any, mesh: any): any;
-    prepareDocument(payload: Uint8Array, document: Uint8Array, response_proof: any): any;
-    preparePublish(document: Uint8Array, proof: any, authorization: any, chat: any, mesh: any): any;
-    prepareSnapshotPublish(snapshot: Uint8Array): any;
-    receive(frame: Uint8Array): any;
-    receiveWithPlan(frame: Uint8Array): any;
-    resetDocument(): void;
-    startDocumentSync(local_device_id: string, remote_device_id: string): void;
-    verifyHeartbeatAck(frame: Uint8Array): void;
-    verifySavedReceipt(frame: Uint8Array, bytes: Uint8Array): void;
-}
-
 export class WasmMeshBatchDeliveryFlow {
     free(): void;
     [Symbol.dispose](): void;
@@ -246,17 +199,6 @@ export class WasmMeshBatchDeliveryFlow {
     retryElapsed(round: number): any;
     routeResult(round: number, route_index: number, accepted: boolean, failure: string): any;
     start(): any;
-}
-
-export class WasmMeshHandshakeFlow {
-    free(): void;
-    [Symbol.dispose](): void;
-    advance(completed: string, decision?: boolean | null): string;
-    isPeerRevoked(credential: any, person_id: string, grant: any, device_id: string): boolean;
-    matchesAdmittedPeer(verified_device_id: string, verified_person_id: string, verified_endpoint: string, admitted_device_id: string, admitted_person_id: string, admitted_endpoint: string): boolean;
-    matchesExpectedPeer(expected_device_id: string, verified_device_id: string): boolean;
-    constructor(direction_name: string);
-    step(): string;
 }
 
 export class WasmMeshLifecycleState {
@@ -277,73 +219,6 @@ export class WasmMeshLifecycleState {
     readonly stopped: boolean;
 }
 
-export class WasmMeshRuntimeState {
-    free(): void;
-    [Symbol.dispose](): void;
-    admitSession(candidate: any, preferred_direction: string): any;
-    beginRouteAttempt(route_key: string, now_ms: number): any;
-    clearReconnect(route_key: string): void;
-    clearReconnectsWithPrefix(prefix: string): void;
-    clearRouteAttempt(route_key: string): void;
-    connectedDevices(workspace_id: string): any;
-    controlFrames(workspace_id: string, bytes: Uint8Array): any;
-    dueReconnects(now_ms: number): any;
-    encodeWorkspaceUpdate(workspace_id: string, nonce: string): Uint8Array;
-    finishRouteAttempt(route_key: string, token: number): boolean;
-    isWorkspaceUpdate(payload: Uint8Array, workspace_id: string): boolean;
-    constructor();
-    planDial(peer_key: string, relay_available: boolean, now_ms: number): any;
-    receiveControlFrame(workspace_id: string, frame: Uint8Array): Uint8Array | undefined;
-    reconnectState(route_key: string): any;
-    recordDialSuccess(peer_key: string, mode: string, now_ms: number): void;
-    recordNetworkFailure(peer_key: string, now_ms: number): void;
-    removeSession(key: any, generation: number): any;
-    routeAttemptActive(route_key: string): boolean;
-    scheduleReconnect(route_key: string, now_ms: number, base_delay_ms: number, maximum_delay_ms: number): any;
-    sessions(): any;
-    start(): void;
-    stop(): any;
-    readonly running: boolean;
-}
-
-/**
- * WASM host boundary for one authenticated workspace scope stream.
- */
-export class WasmMeshScopeRuntime {
-    free(): void;
-    [Symbol.dispose](): void;
-    acceptProofPage(payload: Uint8Array): any;
-    beginAuthorizationTransfer(candidate: Uint8Array, local: Uint8Array, manifest: any): any;
-    completeDocumentReceive(persisted: boolean): any;
-    completeSavedReceive(persisted: boolean): any;
-    continueProofReceive(): any;
-    finishPublish(control_snapshot: Uint8Array, all_frames_sent: boolean): void;
-    constructor(workspace_id: string, secret: string);
-    preparePublish(document: Uint8Array, proof: any, authorization: any, chat: any, mesh: any, control_only?: boolean | null): any;
-    provideCachedProofPage(payload: Uint8Array): Uint8Array | undefined;
-    provideDocument(document: Uint8Array, response_proof: any): any;
-    provideProofPage(payload: Uint8Array, document: Uint8Array, authorization: any): Uint8Array;
-    publishFrame(document: Uint8Array, proof: any): Uint8Array | undefined;
-    receiveFrame(frame: Uint8Array): any;
-    rejectDocumentReceive(): void;
-    resetDocument(): void;
-    startDocumentSync(local_device_id: string, remote_device_id: string): void;
-}
-
-export class WasmMeshSessionLifecycle {
-    free(): void;
-    [Symbol.dispose](): void;
-    callbackPlan(key: any, generation: number, event: string, now_ms: number): any;
-    clear(): void;
-    evict(key: any, generation: number): any;
-    markStable(key: any, generation: number, now_ms: number): boolean;
-    constructor(stable_after_ms?: number | null);
-    publishPlan(): any;
-    publishRecovery(key: any, generation: number): boolean;
-    register(key: any, connection_id: string, generation: number, now_ms: number): any;
-    reportFailure(key: any, generation: number): boolean;
-}
-
 export class WasmPairingCodec {
     free(): void;
     [Symbol.dispose](): void;
@@ -351,6 +226,15 @@ export class WasmPairingCodec {
     encode(frame_type: string, secret: string, payload: Uint8Array): Uint8Array;
     inspect(frame: Uint8Array): any;
     constructor();
+}
+
+export class WasmRelayDialPolicy {
+    free(): void;
+    [Symbol.dispose](): void;
+    constructor();
+    planDial(peer_key: string, relay_available: boolean, now_ms: number): any;
+    recordDialSuccess(peer_key: string, mode: string, now_ms: number): void;
+    recordNetworkFailure(peer_key: string, now_ms: number): void;
 }
 
 export class WasmWorkspaceJoinHandoff {
@@ -404,15 +288,10 @@ export interface InitOutput {
     readonly __wbg_wasmautomergesyncengine_free: (a: number, b: number) => void;
     readonly __wbg_wasmblobengine_free: (a: number, b: number) => void;
     readonly __wbg_wasmgossipengine_free: (a: number, b: number) => void;
-    readonly __wbg_wasmgossiplifecyclestate_free: (a: number, b: number) => void;
     readonly __wbg_wasmidentitycrypto_free: (a: number, b: number) => void;
-    readonly __wbg_wasmliveworkspacesession_free: (a: number, b: number) => void;
     readonly __wbg_wasmmeshbatchdeliveryflow_free: (a: number, b: number) => void;
-    readonly __wbg_wasmmeshhandshakeflow_free: (a: number, b: number) => void;
     readonly __wbg_wasmmeshlifecyclestate_free: (a: number, b: number) => void;
-    readonly __wbg_wasmmeshruntimestate_free: (a: number, b: number) => void;
-    readonly __wbg_wasmmeshscoperuntime_free: (a: number, b: number) => void;
-    readonly __wbg_wasmmeshsessionlifecycle_free: (a: number, b: number) => void;
+    readonly __wbg_wasmrelaydialpolicy_free: (a: number, b: number) => void;
     readonly __wbg_wasmworkspacejoinhandoff_free: (a: number, b: number) => void;
     readonly __wbg_wasmworkspacejoinhandshake_free: (a: number, b: number) => void;
     readonly browserTransportDebugLoggingEnabled: () => number;
@@ -476,17 +355,6 @@ export interface InitOutput {
     readonly wasmgossipengine_leaveTopic: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmgossipengine_new: (a: number, b: number) => number;
     readonly wasmgossipengine_peerDisconnected: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmgossiplifecyclestate_broadcastPlan: (a: number, b: number, c: number, d: number) => [number, number, number];
-    readonly wasmgossiplifecyclestate_close: (a: number, b: number, c: number) => [number, number];
-    readonly wasmgossiplifecyclestate_closeAll: (a: number) => void;
-    readonly wasmgossiplifecyclestate_deliveryAction: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
-    readonly wasmgossiplifecyclestate_new: (a: number, b: number) => [number, number, number];
-    readonly wasmgossiplifecyclestate_observeNeighbors: (a: number, b: number, c: number, d: number) => [number, number, number];
-    readonly wasmgossiplifecyclestate_planRebuild: (a: number, b: any) => [number, number, number];
-    readonly wasmgossiplifecyclestate_receiveAction: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
-    readonly wasmgossiplifecyclestate_startFailed: (a: number, b: number, c: number) => [number, number];
-    readonly wasmgossiplifecyclestate_started: (a: number, b: number, c: number) => [number, number];
-    readonly wasmgossiplifecyclestate_topic: (a: number, b: number, c: number) => [number, number, number, number];
     readonly wasmidentitycrypto_canonicalizeJson: (a: any) => [number, number, number, number];
     readonly wasmidentitycrypto_certificateHash: (a: any) => [number, number, number, number];
     readonly wasmidentitycrypto_deriveDeviceSeed: (a: number, b: number) => [number, number, number, number];
@@ -520,44 +388,12 @@ export interface InitOutput {
     readonly wasminvitations_pairingInviteUrl: (a: number, b: number, c: any) => [number, number, number, number];
     readonly wasminvitations_parseInvitation: (a: number, b: number, c: number) => [number, number, number];
     readonly wasminvitations_parsePairingInvite: (a: number, b: number) => [number, number, number];
-    readonly wasmliveworkspacesession_abortDocument: (a: number) => void;
-    readonly wasmliveworkspacesession_acknowledgeSaved: (a: number, b: number, c: number) => [number, number, number, number];
-    readonly wasmliveworkspacesession_clearPendingTransfers: (a: number) => void;
-    readonly wasmliveworkspacesession_commitDocument: (a: number) => [number, number];
-    readonly wasmliveworkspacesession_controlChanged: (a: number, b: number, c: number) => number;
-    readonly wasmliveworkspacesession_controlFrames: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmliveworkspacesession_decodeAutomergePayload: (a: number, b: any) => [number, number, number];
-    readonly wasmliveworkspacesession_decodeControl: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmliveworkspacesession_encode: (a: number, b: number, c: number, d: any) => [number, number, number, number];
-    readonly wasmliveworkspacesession_encodeAutomergeFrame: (a: number, b: any) => [number, number, number, number];
-    readonly wasmliveworkspacesession_encodeControl: (a: number, b: any, c: any, d: any) => [number, number, number, number];
-    readonly wasmliveworkspacesession_encodeOwnerWorkspaceOfferPages: (a: number, b: any) => [number, number, number];
-    readonly wasmliveworkspacesession_finishPublish: (a: number, b: number, c: number, d: number) => void;
-    readonly wasmliveworkspacesession_generateDocument: (a: number, b: number, c: number, d: any) => [number, number, number, number];
-    readonly wasmliveworkspacesession_markControlSent: (a: number, b: number, c: number) => void;
-    readonly wasmliveworkspacesession_new: (a: number, b: number, c: number, d: number) => [number, number, number];
-    readonly wasmliveworkspacesession_prepareControlPublish: (a: number, b: any, c: any, d: any) => [number, number, number];
-    readonly wasmliveworkspacesession_prepareDocument: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
-    readonly wasmliveworkspacesession_preparePublish: (a: number, b: number, c: number, d: any, e: any, f: any, g: any) => [number, number, number];
-    readonly wasmliveworkspacesession_prepareSnapshotPublish: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmliveworkspacesession_receive: (a: number, b: any) => [number, number, number];
-    readonly wasmliveworkspacesession_receiveWithPlan: (a: number, b: any) => [number, number, number];
-    readonly wasmliveworkspacesession_resetDocument: (a: number) => void;
-    readonly wasmliveworkspacesession_startDocumentSync: (a: number, b: number, c: number, d: number, e: number) => [number, number];
-    readonly wasmliveworkspacesession_verifyHeartbeatAck: (a: number, b: number, c: number) => [number, number];
-    readonly wasmliveworkspacesession_verifySavedReceipt: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly wasmmeshbatchdeliveryflow_abort: (a: number) => [number, number, number];
     readonly wasmmeshbatchdeliveryflow_fallbackElapsed: (a: number, b: number) => [number, number, number];
     readonly wasmmeshbatchdeliveryflow_new: (a: number, b: number, c: any, d: number, e: any) => [number, number, number];
     readonly wasmmeshbatchdeliveryflow_retryElapsed: (a: number, b: number) => [number, number, number];
     readonly wasmmeshbatchdeliveryflow_routeResult: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly wasmmeshbatchdeliveryflow_start: (a: number) => [number, number, number];
-    readonly wasmmeshhandshakeflow_advance: (a: number, b: number, c: number, d: number) => [number, number, number, number];
-    readonly wasmmeshhandshakeflow_isPeerRevoked: (a: number, b: any, c: number, d: number, e: any, f: number, g: number) => [number, number, number];
-    readonly wasmmeshhandshakeflow_matchesAdmittedPeer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => number;
-    readonly wasmmeshhandshakeflow_matchesExpectedPeer: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly wasmmeshhandshakeflow_new: (a: number, b: number) => [number, number, number];
-    readonly wasmmeshhandshakeflow_step: (a: number) => [number, number];
     readonly wasmmeshlifecyclestate_beginStart: (a: number) => number;
     readonly wasmmeshlifecyclestate_canContinueStart: (a: number) => number;
     readonly wasmmeshlifecyclestate_cancelStart: (a: number) => void;
@@ -571,58 +407,13 @@ export interface InitOutput {
     readonly wasmmeshlifecyclestate_resume: (a: number) => number;
     readonly wasmmeshlifecyclestate_stop: (a: number) => number;
     readonly wasmmeshlifecyclestate_stopped: (a: number) => number;
-    readonly wasmmeshruntimestate_admitSession: (a: number, b: any, c: number, d: number) => [number, number, number];
-    readonly wasmmeshruntimestate_beginRouteAttempt: (a: number, b: number, c: number, d: number) => [number, number, number];
-    readonly wasmmeshruntimestate_clearReconnect: (a: number, b: number, c: number) => void;
-    readonly wasmmeshruntimestate_clearReconnectsWithPrefix: (a: number, b: number, c: number) => void;
-    readonly wasmmeshruntimestate_clearRouteAttempt: (a: number, b: number, c: number) => void;
-    readonly wasmmeshruntimestate_connectedDevices: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmmeshruntimestate_controlFrames: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
-    readonly wasmmeshruntimestate_dueReconnects: (a: number, b: number) => [number, number, number];
-    readonly wasmmeshruntimestate_encodeWorkspaceUpdate: (a: number, b: number, c: number, d: number, e: number) => [number, number];
-    readonly wasmmeshruntimestate_finishRouteAttempt: (a: number, b: number, c: number, d: number) => [number, number, number];
-    readonly wasmmeshruntimestate_isWorkspaceUpdate: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly wasmmeshruntimestate_new: () => number;
-    readonly wasmmeshruntimestate_planDial: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
-    readonly wasmmeshruntimestate_receiveControlFrame: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
-    readonly wasmmeshruntimestate_reconnectState: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmmeshruntimestate_recordDialSuccess: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
-    readonly wasmmeshruntimestate_recordNetworkFailure: (a: number, b: number, c: number, d: number) => [number, number];
-    readonly wasmmeshruntimestate_removeSession: (a: number, b: any, c: number) => [number, number, number];
-    readonly wasmmeshruntimestate_routeAttemptActive: (a: number, b: number, c: number) => number;
-    readonly wasmmeshruntimestate_running: (a: number) => number;
-    readonly wasmmeshruntimestate_scheduleReconnect: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
-    readonly wasmmeshruntimestate_sessions: (a: number) => [number, number, number];
-    readonly wasmmeshruntimestate_start: (a: number) => void;
-    readonly wasmmeshruntimestate_stop: (a: number) => [number, number, number];
-    readonly wasmmeshscoperuntime_acceptProofPage: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmmeshscoperuntime_beginAuthorizationTransfer: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
-    readonly wasmmeshscoperuntime_completeDocumentReceive: (a: number, b: number) => [number, number, number];
-    readonly wasmmeshscoperuntime_completeSavedReceive: (a: number, b: number) => [number, number, number];
-    readonly wasmmeshscoperuntime_continueProofReceive: (a: number) => [number, number, number];
-    readonly wasmmeshscoperuntime_finishPublish: (a: number, b: number, c: number, d: number) => void;
-    readonly wasmmeshscoperuntime_new: (a: number, b: number, c: number, d: number) => [number, number, number];
-    readonly wasmmeshscoperuntime_preparePublish: (a: number, b: number, c: number, d: any, e: any, f: any, g: any, h: number) => [number, number, number];
-    readonly wasmmeshscoperuntime_provideCachedProofPage: (a: number, b: number, c: number) => [number, number, number, number];
-    readonly wasmmeshscoperuntime_provideDocument: (a: number, b: number, c: number, d: any) => [number, number, number];
-    readonly wasmmeshscoperuntime_provideProofPage: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number, number];
-    readonly wasmmeshscoperuntime_publishFrame: (a: number, b: number, c: number, d: any) => [number, number, number, number];
-    readonly wasmmeshscoperuntime_receiveFrame: (a: number, b: number, c: number) => [number, number, number];
-    readonly wasmmeshscoperuntime_rejectDocumentReceive: (a: number) => [number, number];
-    readonly wasmmeshscoperuntime_resetDocument: (a: number) => void;
-    readonly wasmmeshscoperuntime_startDocumentSync: (a: number, b: number, c: number, d: number, e: number) => [number, number];
-    readonly wasmmeshsessionlifecycle_callbackPlan: (a: number, b: any, c: number, d: number, e: number, f: number) => [number, number, number];
-    readonly wasmmeshsessionlifecycle_clear: (a: number) => void;
-    readonly wasmmeshsessionlifecycle_evict: (a: number, b: any, c: number) => [number, number, number];
-    readonly wasmmeshsessionlifecycle_markStable: (a: number, b: any, c: number, d: number) => [number, number, number];
-    readonly wasmmeshsessionlifecycle_new: (a: number, b: number) => [number, number, number];
-    readonly wasmmeshsessionlifecycle_publishPlan: (a: number) => [number, number, number];
-    readonly wasmmeshsessionlifecycle_publishRecovery: (a: number, b: any, c: number) => [number, number, number];
-    readonly wasmmeshsessionlifecycle_register: (a: number, b: any, c: number, d: number, e: number, f: number) => [number, number, number];
-    readonly wasmmeshsessionlifecycle_reportFailure: (a: number, b: any, c: number) => [number, number, number];
     readonly wasmpairingcodec_decode: (a: number, b: any, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly wasmpairingcodec_encode: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number, number];
     readonly wasmpairingcodec_inspect: (a: number, b: any) => [number, number, number];
+    readonly wasmrelaydialpolicy_new: () => number;
+    readonly wasmrelaydialpolicy_planDial: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly wasmrelaydialpolicy_recordDialSuccess: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+    readonly wasmrelaydialpolicy_recordNetworkFailure: (a: number, b: number, c: number, d: number) => [number, number];
     readonly wasmworkspacejoinhandoff_guestBeginConfirmation: (a: number) => [number, number, number, number];
     readonly wasmworkspacejoinhandoff_guestConfirmationFailed: (a: number) => [number, number, number, number];
     readonly wasmworkspacejoinhandoff_guestConfirmationSent: (a: number) => [number, number, number, number];
@@ -662,18 +453,18 @@ export interface InitOutput {
     readonly intounderlyingsource_cancel: (a: number) => void;
     readonly intounderlyingsource_pull: (a: number, b: any) => any;
     readonly ring_core_0_17_14__bn_mul_mont: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke___wasm_bindgen_325c24253e7e894___JsValue__core_f0fd674eaa06beef___result__Result_____wasm_bindgen_325c24253e7e894___JsError___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke___js_sys_9d265dc0ef3b2aa3___Function_fn_wasm_bindgen_325c24253e7e894___JsValue_____wasm_bindgen_325c24253e7e894___sys__Undefined___js_sys_9d265dc0ef3b2aa3___Function_fn_wasm_bindgen_325c24253e7e894___JsValue_____wasm_bindgen_325c24253e7e894___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke___wasm_bindgen_325c24253e7e894___JsValue______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke___web_sys_ec27aa2e162194dc___features__gen_CloseEvent__CloseEvent______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke___web_sys_ec27aa2e162194dc___features__gen_RtcDataChannelEvent__RtcDataChannelEvent______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke___web_sys_ec27aa2e162194dc___features__gen_MessageEvent__MessageEvent______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke___web_sys_ec27aa2e162194dc___features__gen_RtcDataChannelEvent__RtcDataChannelEvent______true__5: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke___web_sys_ec27aa2e162194dc___features__gen_RtcDataChannelEvent__RtcDataChannelEvent______true__6: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke_______true_: (a: number, b: number) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke_______true__1_: (a: number, b: number) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke_______true__2_: (a: number, b: number) => void;
-    readonly wasm_bindgen_325c24253e7e894___convert__closures_____invoke_______true__3_: (a: number, b: number) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke___wasm_bindgen_d31589becda867ae___JsValue__core_f0fd674eaa06beef___result__Result_____wasm_bindgen_d31589becda867ae___JsError___true_: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke___js_sys_5a4c77fb7c77c397___Function_fn_wasm_bindgen_d31589becda867ae___JsValue_____wasm_bindgen_d31589becda867ae___sys__Undefined___js_sys_5a4c77fb7c77c397___Function_fn_wasm_bindgen_d31589becda867ae___JsValue_____wasm_bindgen_d31589becda867ae___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke___wasm_bindgen_d31589becda867ae___JsValue______true_: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke___web_sys_ffc54ba13c3069c___features__gen_CloseEvent__CloseEvent______true_: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke___web_sys_ffc54ba13c3069c___features__gen_RtcDataChannelEvent__RtcDataChannelEvent______true_: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke___web_sys_ffc54ba13c3069c___features__gen_MessageEvent__MessageEvent______true_: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke___web_sys_ffc54ba13c3069c___features__gen_RtcDataChannelEvent__RtcDataChannelEvent______true__5: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke___web_sys_ffc54ba13c3069c___features__gen_RtcDataChannelEvent__RtcDataChannelEvent______true__6: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke_______true_: (a: number, b: number) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke_______true__1_: (a: number, b: number) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke_______true__2_: (a: number, b: number) => void;
+    readonly wasm_bindgen_d31589becda867ae___convert__closures_____invoke_______true__3_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;

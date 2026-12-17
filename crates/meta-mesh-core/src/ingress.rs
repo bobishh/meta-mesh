@@ -1,7 +1,6 @@
 //! Shared hard limits for authenticated mesh ingress.
 
 use crate::MAX_CONTROL_FRAME_BYTES;
-use crate::proof_transfer::MAX_PROOF_FRAME_BYTES;
 use crate::{PAIRING_VERSION, PairingFrameHeader};
 
 /// Maximum encoded pairing header, including its newline delimiter.
@@ -55,9 +54,6 @@ pub fn pairing_frame_budget(frame_type: &str) -> Option<PairingFrameBudget> {
         "mesh-owner-workspace-offer-page-v1" => (MAX_RPC_FRAME_BYTES, MAX_CONTROL_FRAME_BYTES),
         "mesh-iroh-gossip" => (MAX_RPC_FRAME_BYTES, MAX_GOSSIP_PAYLOAD_BYTES),
         "mesh-automerge-sync" => (MAX_RPC_FRAME_BYTES, MAX_AUTOMERGE_WIRE_PAYLOAD_BYTES),
-        "mesh-proof-request-v1" | "mesh-proof-page-v1" => {
-            (MAX_PROOF_FRAME_BYTES, MAX_PROOF_FRAME_BYTES - 1)
-        }
         "sync-request"
         | "sync-response"
         | "sync-ack"
@@ -70,8 +66,6 @@ pub fn pairing_frame_budget(frame_type: &str) -> Option<PairingFrameBudget> {
         | "workspace-join-request"
         | "workspace-join-response"
         | "workspace-join-rejected-ack"
-        | "mesh-handshake-request"
-        | "mesh-handshake-response"
         | "mesh-owner-workspace-offer"
         | "mesh-owner-reconnect-v1"
         | "mesh-durable-batch"
@@ -131,12 +125,6 @@ mod tests {
                 .unwrap()
                 .max_payload_bytes,
             MAX_CONTROL_FRAME_BYTES
-        );
-        assert_eq!(
-            pairing_frame_budget("mesh-proof-page-v1")
-                .unwrap()
-                .max_wire_bytes,
-            MAX_PROOF_FRAME_BYTES
         );
         assert_eq!(pairing_frame_budget("mesh-unknown"), None);
     }

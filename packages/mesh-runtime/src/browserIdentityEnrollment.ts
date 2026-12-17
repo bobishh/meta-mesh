@@ -31,9 +31,9 @@ import { createPersonalIdentityAdapter, PersonalIdentityMeshSync,
   type PersonalIdentitySyncStream } from "@meta-uber/mesh-replication/identity-mesh"
 import { installMeshRustRuntime } from "@meta-uber/mesh-replication/runtime"
 import initializePolicyWasm, { WasmAutomergeDeviceSyncFlow, WasmAutomergeSyncEngine, WasmDeviceRouteCatalog,
-  WasmGossipLifecycleState, WasmIngressBudgetProfile, WasmLiveWorkspaceSession,
-  WasmMeshAuthenticatedSessions, WasmMeshBatchDeliveryFlow, WasmMeshHandshakeFlow,
-  WasmMeshLifecycleState, WasmMeshRuntimeState, WasmMeshScopeRuntime, WasmMeshSessionLifecycle,
+  WasmIngressBudgetProfile,
+  WasmMeshBatchDeliveryFlow,
+  WasmMeshLifecycleState, WasmRelayDialPolicy,
   WasmStateCore } from "@meta-uber/mesh-transport/wasm"
 import { z } from "zod"
 
@@ -214,14 +214,8 @@ function initializePairing(transport: BrowserPairingModule): Promise<void> {
         encodeAutomergeDeviceSyncResponse: (batchId, ack, frame) => WasmAutomergeDeviceSyncFlow.encodeResponse(batchId, ack, frame),
         createBatchDeliveryFlow: (targetDeviceId, routeInstanceIds, fallbackDelayMs, retryDelaysMs) =>
           new WasmMeshBatchDeliveryFlow(targetDeviceId, routeInstanceIds, fallbackDelayMs, retryDelaysMs),
-        createMeshRuntimeState: () => new WasmMeshRuntimeState(),
-        createGossipLifecycleState: topicPrefix => new WasmGossipLifecycleState(topicPrefix),
+        createRelayDialPolicy: () => new WasmRelayDialPolicy(),
         createMeshLifecycleState: () => new WasmMeshLifecycleState(),
-        createMeshSessionLifecycleState: stableAfterMs => new WasmMeshSessionLifecycle(stableAfterMs),
-        createLiveWorkspaceSession: (workspaceId, secret) => new WasmLiveWorkspaceSession(workspaceId, secret),
-        createMeshScopeRuntime: (workspaceId, secret) => new WasmMeshScopeRuntime(workspaceId, secret),
-        createMeshHandshakeFlow: direction => new WasmMeshHandshakeFlow(direction),
-        createMeshAuthenticatedSessions: () => new WasmMeshAuthenticatedSessions(),
       })
       pairingCodec = new transport.WasmPairingCodec()
       installPairingCodec(pairingCodec)

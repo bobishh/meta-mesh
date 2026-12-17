@@ -1,7 +1,6 @@
 import {
   authorizeIdentityDataDevice,
   canonicalizeJson,
-  fromBase64Url,
   sha256Base64Url,
   signEnvelope,
   toBase64Url,
@@ -16,7 +15,7 @@ import {
 } from "@meta-uber/mesh-identity"
 import { decodeBlindBytes, type RustyReplicaAccess } from "@meta-uber/mesh-replication/rusty-replica"
 import { meshRustRuntime } from "@meta-uber/mesh-replication/runtime"
-import type { WorkspaceGrant, WorkspaceAuthority } from "./index"
+import type { WorkspaceGrant, WorkspaceAuthority, WorkspaceMemberBundle } from "./index"
 
 const domain = "MESH-OWNER-RECONNECT/1"
 const maxLifetimeMs = 10 * 60 * 1000
@@ -59,27 +58,7 @@ export type OwnerReconnectAuthority = {
   departures: unknown[]
 }
 
-export type OwnerReconnectWorkspaceProof = {
-  version: 1 | 2
-  records?: unknown[]
-  pages?: unknown[][]
-  authority: OwnerReconnectAuthority
-}
-
-export type OwnerReconnectWorkspaceAccessSnapshot = {
-  workspaceId: string
-  genesisOwner: WorkspaceAuthority
-  genesisEpoch: number
-  expectedCurrentOwner: WorkspaceAuthority
-  document: Uint8Array
-  ownershipTransfers: unknown[]
-  successionClaims: unknown[]
-  revocations: unknown[]
-  deviceRevocations: unknown[]
-  departures: unknown[]
-}
-
-/** Existing DurableMesh invitation payload, carried intact to restore normal workspace connectivity. */
+/** Saved workspace invitation payload, carried intact to restore normal workspace connectivity. */
 export type OwnerReconnectMeshEnvelope = {
   version: 1
   workspaceId: string
@@ -101,68 +80,21 @@ export type OwnerReconnectMeshEnvelope = {
 }
 
 export type OwnerReconnectSourceState = {
-  /** Workspace-set entry: { id, bytes, authorization?, chat?, mesh?, historyBaseline? }. */
-  workspace: unknown
-  workspaceAuthority: OwnerReconnectWorkspaceProof
-  /** Native WorkspaceWriteAuthorizationSnapshot, including the local document bytes. */
-  workspaceAccessSnapshot: OwnerReconnectWorkspaceAccessSnapshot
+  title: string
+  workspaceAuthority: OwnerReconnectAuthority
   scopeAuthoritySnapshot: unknown
   grant: WorkspaceGrant
-  /** Existing durable workspace mesh invitation. Its own source route must be persistent, not this session route. */
   meshEnvelope: OwnerReconnectMeshEnvelope
+  sourcePeer: WorkspaceMemberBundle
   replicaConfig?: OwnerReplicaConfig
-  /** Original current-owner signature binding workspace and Rusty connection, retained for offline verification. */
   ownerStorageProof?: OwnerReconnectOwnerStorageProof
-  history: OwnerReconnectHistorySource
 }
 
 export type OwnerReconnectOwnerStorageProof = {
-  authorization: SignedEnvelope<Record<string, unknown> & { kind: "workspace-rusty-access"; version: 1 | 2 }>
+  authorization: SignedEnvelope<Record<string, unknown> & { kind: "workspace-rusty-access"; version: 2 }>
   certificates: DeviceCertificate[]
 }
 
-export type PeerHistoryObjectBinding = {
-  workspaceId: string; historyEpoch: number; indexId: string
-  objectKind: "page" | "record" | "part"; partIndex: number; partCount: number
-}
-export type OwnerReconnectHistorySource = {
-  readBaseline(workspaceId: string, baselineId?: string): Promise<unknown | undefined>
-  readDocument(request: { workspaceId: string; baselineId: string; documentDigest: string; offset: number; length: number }): Promise<Uint8Array | undefined>
-  readObject(request: { workspaceId: string; baselineId: string; objectId: string; binding: PeerHistoryObjectBinding }): Promise<Uint8Array | undefined>
-}
-export type OwnerReconnectHistoryReader = {
-  ensureCurrent(): void | Promise<void>
-  readBaseline(workspaceId: string, baselineId?: string): Promise<unknown | undefined>
-  readDocument(descriptor: { baselineId: string; documentDigest: string; documentLength: number }, workspaceId: string): Promise<Uint8Array>
-  read(objectId: string, binding: PeerHistoryObjectBinding, baselineId?: string): Promise<Uint8Array>
-}
-export type OwnerReconnectHistoryOperation =
-  | { kind: "baseline"; workspaceId: string; baselineId?: string }
-  | { kind: "document"; workspaceId: string; baselineId: string; documentDigest: string; offset: number; length: number }
-  | { kind: "object"; workspaceId: string; baselineId: string; objectId: string; binding: PeerHistoryObjectBinding }
-export type OwnerReconnectHistoryRequest = SignedEnvelope<{
-  kind: "mesh-owner-reconnect-history-read"
-  version: 1
-  invitationId: string
-  workspaceId: string
-  ownerPersonId: string
-  ownerDeviceId: string
-  challengeDigest: string
-  offerDigest: string
-  requestId: string
-  operation: OwnerReconnectHistoryOperation
-}>
-export type OwnerReconnectHistoryResponse = SignedEnvelope<{
-  kind: "mesh-owner-reconnect-history-response"
-  version: 1
-  invitationId: string
-  workspaceId: string
-  ownerPersonId: string
-  sourcePersonId: string
-  requestId: string
-  offerDigest: string
-  result: { kind: "baseline"; value?: unknown } | { kind: "bytes"; bytes: string } | { kind: "error"; message: string }
-}>
 export type OwnerReconnectApprovalIntent = {
   workspaceId: string
   scopeId: string
@@ -230,7 +162,7 @@ export type OwnerReconnectApproval = SignedEnvelope<{
 export type OwnerReconnectOffer = {
   envelope: SignedEnvelope<{
     kind: "mesh-owner-reconnect-offer"
-    version: 1
+    version: 2
     invitationId: string
     workspaceId: string
     scopeId: string
@@ -247,30 +179,14 @@ export type OwnerReconnectOffer = {
     issuedAt: string
     expiresAt: string
   }>
-  content: {
-    workspace: unknown
-    workspaceAuthority: OwnerReconnectWorkspaceProof
-    workspaceAccessSnapshot: unknown
-    scopeAuthoritySnapshot: unknown
-    grant: WorkspaceGrant
-    meshEnvelope: OwnerReconnectMeshEnvelope
-    replicaConfig?: OwnerReplicaConfig
-    ownerStorageProof?: OwnerReconnectOwnerStorageProof
-  }
+  content: OwnerReconnectSourceState
 }
 
-export type VerifiedOwnerReconnectWorkspace = {
+export type VerifiedOwnerReconnectWorkspace = OwnerReconnectSourceState & {
   workspaceId: string
-  workspace: unknown
-  workspaceAuthority: OwnerReconnectWorkspaceProof
-  workspaceAccessSnapshot: unknown
-  scopeAuthoritySnapshot: unknown
-  grant: WorkspaceGrant
-  meshEnvelope: OwnerReconnectMeshEnvelope
-  replicaConfig?: OwnerReplicaConfig
-  ownerStorageProof?: OwnerReconnectOwnerStorageProof
   sourcePersonId: string
   sourceDeviceId: string
+  sourceEndpointId: string
   sourceRole: "editor" | "visitor"
   offerDigest: string
 }
@@ -347,7 +263,7 @@ export async function createOwnerReconnectChallenge(input: {
   if (sourceKey !== input.profile.device.publicKey) throw new Error("Owner reconnect source device is not active")
   await verifyHelloForSession(input.hello, session, now)
   const ownerScope = validateCurrentScope(input.source.scopeAuthoritySnapshot, session.workspaceId, now)
-  const ownerAuthority = input.source.workspaceAuthority.authority.currentOwner
+  const ownerAuthority = input.source.workspaceAuthority.currentOwner
   if (ownerScope.controller.personId !== ownerAuthority.personId || ownerScope.controller.publicKey !== ownerAuthority.publicKey) {
     throw new Error("Rusty scope controller differs from current workspace owner")
   }
@@ -356,7 +272,7 @@ export async function createOwnerReconnectChallenge(input: {
       input.hello.payload.ownerPublicKey !== ownerAuthority.publicKey) {
     throw new Error("Owner reconnect request does not match the current workspace owner")
   }
-  await verifySourceReadAccess(input.source, input.profile, sourceView, session.workspaceId, now,
+  await verifySourceReadAccess(input.source, input.profile, session.workspaceId, now,
     input.sourceEndpointId)
   const storage = ownerReconnectStorage(input.source)
   const expiresAt = earlierTime(Date.parse(session.expiresAt), Date.parse(input.hello.payload.expiresAt), now + maxLifetimeMs)
@@ -371,7 +287,7 @@ export async function createOwnerReconnectChallenge(input: {
     sourceEndpointId: input.sourceEndpointId,
     sourcePersonId: input.profile.identity.personId, sourceDeviceId: input.profile.device.deviceId,
     sourcePublicKey: input.profile.identity.publicKey, sourceDevicePublicKey: sourceKey, sourceAuthorityView: sourceView,
-    sourceWorkspaceAccessProof: { grant: input.source.grant, workspaceAuthority: input.source.workspaceAuthority.authority },
+    sourceWorkspaceAccessProof: { grant: input.source.grant, workspaceAuthority: input.source.workspaceAuthority },
     scopeAuthoritySnapshot: input.source.scopeAuthoritySnapshot,
     helloDigest: await digest(input.hello), nonce: randomNonce(),
     issuedAt: new Date(now).toISOString(), expiresAt,
@@ -436,13 +352,6 @@ export async function ownerReconnectAuthenticatedPeer(sessionValue: OwnerReconne
   return { workspaceId: session.workspaceId, personId: hello.payload.ownerPersonId, deviceId: hello.payload.ownerDeviceId }
 }
 
-export async function assertOwnerReconnectSourceState(input: { source: OwnerReconnectSourceState; profile: LocalProfile;
-  authorityView: IdentityAuthorityView; workspaceId: string; now?: number }): Promise<"editor" | "visitor"> {
-  const now = input.now ?? Date.now()
-  const sessionProfile = await currentIdentityView(input.profile, input.authorityView)
-  return verifySourceReadAccess(input.source, input.profile, sessionProfile, input.workspaceId, now)
-}
-
 export async function createOwnerReconnectOffer(input: {
   session: OwnerReconnectSession
   hello: OwnerReconnectHello
@@ -468,9 +377,9 @@ export async function createOwnerReconnectOffer(input: {
       canonicalizeJson(sourceView) !== canonicalizeJson(input.challenge.payload.sourceAuthorityView)) {
     throw new Error("Owner reconnect source does not match the invitation")
   }
-  await verifySourceReadAccess(input.source, input.profile, sourceView, session.workspaceId, now, input.sourceEndpointId)
+  await verifySourceReadAccess(input.source, input.profile, session.workspaceId, now, input.sourceEndpointId)
   if (canonicalizeJson(input.source.scopeAuthoritySnapshot) !== canonicalizeJson(input.challenge.payload.scopeAuthoritySnapshot) ||
-      canonicalizeJson(input.source.workspaceAuthority.authority.currentOwner) !==
+      canonicalizeJson(input.source.workspaceAuthority.currentOwner) !==
       canonicalizeJson(input.challenge.payload.sourceWorkspaceAccessProof.workspaceAuthority.currentOwner) ||
       canonicalizeJson(input.source.grant) !== canonicalizeJson(input.challenge.payload.sourceWorkspaceAccessProof.grant)) {
     throw new Error("Owner reconnect source authority changed after challenge")
@@ -482,9 +391,9 @@ export async function createOwnerReconnectOffer(input: {
     throw new Error("Owner reconnect challenge has an unexpected storage scope")
   }
   const content = captureJson({
-    workspace: input.source.workspace,
+    title: input.source.title,
     workspaceAuthority: input.source.workspaceAuthority,
-    workspaceAccessSnapshot: captureAccessSnapshot(input.source.workspaceAccessSnapshot),
+    sourcePeer: input.source.sourcePeer,
     scopeAuthoritySnapshot: input.source.scopeAuthoritySnapshot,
     grant: input.source.grant,
     meshEnvelope: input.source.meshEnvelope,
@@ -496,7 +405,7 @@ export async function createOwnerReconnectOffer(input: {
   const contentDigest = await digest(content)
   const expiresAt = earlierTime(Date.parse(session.expiresAt), Date.parse(input.challenge.payload.expiresAt))
   const envelope = await signEnvelope(input.profile.privateKeys.devicePrivateKey, {
-    kind: "mesh-owner-reconnect-offer", version: 1,
+    kind: "mesh-owner-reconnect-offer", version: 2,
     invitationId: session.invitationId, workspaceId: session.workspaceId,
     scopeId: input.challenge.payload.scopeId,
     ownerPersonId: input.challenge.payload.ownerPersonId,
@@ -510,16 +419,6 @@ export async function createOwnerReconnectOffer(input: {
   return { envelope: envelope as OwnerReconnectOffer["envelope"], content }
 }
 
-/** Evidence bound to the authenticated offer. The receiver selects its write policy. */
-export type OwnerReconnectAdmissionInput = {
-  readonly records: readonly unknown[]
-  readonly snapshot: Readonly<Record<string, unknown>>
-  readonly nowMs: number
-}
-
-/** Return true only after verifying and admitting every change in the raw snapshot. */
-export type OwnerReconnectHistoryAdmission = (input: OwnerReconnectAdmissionInput) => boolean | Promise<boolean>
-
 export async function verifyOwnerReconnectOffer(input: {
   session: OwnerReconnectSession
   hello: OwnerReconnectHello
@@ -528,8 +427,6 @@ export async function verifyOwnerReconnectOffer(input: {
   offer: OwnerReconnectOffer
   profile: LocalProfile
   authorityView: IdentityAuthorityView
-  knownWorkspaceAuthority?: unknown
-  admitHistory: OwnerReconnectHistoryAdmission
   ownerEndpointId: string
   now?: number
 }): Promise<VerifiedOwnerReconnectWorkspace> {
@@ -542,7 +439,7 @@ export async function verifyOwnerReconnectOffer(input: {
   await verifyChallengeForSession(input.challenge, session, input.hello, now)
   await verifyApprovalForChallenge(input.approval, input.challenge, now)
   const payload = input.offer.envelope?.payload
-  if (!payload || payload.kind !== "mesh-owner-reconnect-offer" || payload.version !== 1 ||
+  if (!payload || payload.kind !== "mesh-owner-reconnect-offer" || payload.version !== 2 ||
       payload.invitationId !== session.invitationId || payload.workspaceId !== session.workspaceId ||
       payload.scopeId !== input.challenge.payload.scopeId || payload.ownerPersonId !== input.profile.identity.personId ||
       payload.ownerDeviceId !== input.profile.device.deviceId ||
@@ -558,58 +455,32 @@ export async function verifyOwnerReconnectOffer(input: {
   }
   const sourceView = await verifyIdentityAuthorityView(payload.sourceAuthorityView)
   const sourceKey = await authorizeIdentityDataDevice(sourceView, payload.sourceDeviceId)
-  if (sourceView.personId !== payload.sourcePersonId || sourceKey !== (await publicKeyForDevice(sourceView, payload.sourceDeviceId)) ||
+  if (sourceView.personId !== payload.sourcePersonId || sourceKey !== input.challenge.payload.sourceDevicePublicKey ||
       input.offer.envelope.signerKeyId !== payload.sourceDeviceId ||
       !await verifyEnvelope(input.offer.envelope, sourceKey, domain)) {
     throw new Error("Owner reconnect offer is not signed by the active source device")
   }
   const content = captureJson(input.offer.content)
   if (await digest(content) !== payload.contentDigest) throw new Error("Owner reconnect offer content changed")
-  const source: OwnerReconnectSourceState = {
-    ...content,
-    workspace: content.workspace,
-    workspaceAuthority: content.workspaceAuthority,
-    workspaceAccessSnapshot: restoreAccessSnapshot(content.workspaceAccessSnapshot),
-    scopeAuthoritySnapshot: content.scopeAuthoritySnapshot,
-    grant: content.grant,
-    meshEnvelope: content.meshEnvelope,
-    ...(Object.hasOwn(content, "replicaConfig") ? { replicaConfig: content.replicaConfig } : {}),
-    ...(Object.hasOwn(content, "ownerStorageProof") ? { ownerStorageProof: content.ownerStorageProof } : {}),
-    history: unavailableHistorySource(),
-  } as OwnerReconnectSourceState
-  await verifySourceReadAccess(source, { identity: { personId: payload.sourcePersonId, publicKey: sourceView.identityPublicKey },
-    device: { deviceId: payload.sourceDeviceId, publicKey: sourceKey } } as LocalProfile, sourceView, session.workspaceId, now,
-    payload.sourceEndpointId)
-  const scope = validateCurrentScope(source.scopeAuthoritySnapshot, session.workspaceId, now)
-  if (scope.scopeId !== session.workspaceId || scope.controller.personId !== input.profile.identity.personId ||
-      scope.controller.publicKey !== input.profile.identity.publicKey) {
-    throw new Error("Owner reconnect scope is not controlled by this Identity")
+  if (!content || Object.keys(content).some(key =>
+    !["title", "workspaceAuthority", "sourcePeer", "scopeAuthoritySnapshot", "grant", "meshEnvelope", "replicaConfig", "ownerStorageProof"].includes(key))) {
+    throw new Error("Invalid owner reconnect access offer")
   }
-  const authority = source.workspaceAuthority.authority
-  if (authority.currentOwner.personId !== scope.controller.personId || authority.currentOwner.publicKey !== scope.controller.publicKey) {
-    throw new Error("Owner reconnect workspace history differs from the current scope controller")
+  const source = content as OwnerReconnectSourceState
+  const sourceRole = await verifySourceReadAccess(source,
+    { identity: { personId: payload.sourcePersonId }, device: { deviceId: payload.sourceDeviceId } },
+    session.workspaceId, now, payload.sourceEndpointId)
+  const owner = source.workspaceAuthority.currentOwner
+  if (owner.personId !== input.profile.identity.personId || owner.publicKey !== input.profile.identity.publicKey ||
+      canonicalizeJson(source.scopeAuthoritySnapshot) !== canonicalizeJson(input.challenge.payload.scopeAuthoritySnapshot) ||
+      canonicalizeJson(source.grant) !== canonicalizeJson(input.challenge.payload.sourceWorkspaceAccessProof.grant)) {
+    throw new Error("Owner reconnect authority differs from the approved challenge")
   }
-  validateOwnerWorkspace(source.workspace, session.workspaceId, scope.controller.personId)
   const storage = ownerReconnectStorage(source)
-  if (storage) {
-    validateReplicaConfig(storage.replicaConfig, session.workspaceId, payload.scopeId)
-  } else if (payload.scopeId !== session.workspaceId) {
-    throw new Error("Owner reconnect offer has an unexpected storage scope")
-  }
-  const admission = ownerRecoveryAdmissionInput(source.workspace, source.workspaceAuthority, source.workspaceAccessSnapshot,
-    input.knownWorkspaceAuthority, session.workspaceId, now)
-  if (await input.admitHistory(admission) !== true) {
-    throw new Error("Owner reconnect workspace history is not fully admitted")
-  }
-  return {
-    workspaceId: session.workspaceId, workspace: source.workspace, workspaceAuthority: source.workspaceAuthority,
-    workspaceAccessSnapshot: source.workspaceAccessSnapshot, scopeAuthoritySnapshot: source.scopeAuthoritySnapshot,
-    grant: source.grant, meshEnvelope: source.meshEnvelope,
-    ...(storage ? { replicaConfig: storage.replicaConfig, ownerStorageProof: storage.ownerStorageProof } : {}),
-    sourcePersonId: payload.sourcePersonId,
-    sourceDeviceId: payload.sourceDeviceId, sourceRole: source.grant.payload.role as "editor" | "visitor",
-    offerDigest: await digest(input.offer),
-  }
+  if (storage) validateReplicaConfig(storage.replicaConfig, session.workspaceId, payload.scopeId)
+  else if (payload.scopeId !== session.workspaceId) throw new Error("Owner reconnect offer has an unexpected storage scope")
+  return { ...source, workspaceId: session.workspaceId, sourcePersonId: payload.sourcePersonId,
+    sourceDeviceId: payload.sourceDeviceId, sourceEndpointId: payload.sourceEndpointId, sourceRole, offerDigest: await digest(input.offer) }
 }
 
 export async function createOwnerReconnectReceipt(input: {
@@ -632,82 +503,6 @@ export async function createOwnerReconnectReceipt(input: {
     ownerPersonId: input.profile.identity.personId, sourcePersonId: input.verified.sourcePersonId,
     offerDigest: input.verified.offerDigest, committedAt: new Date(now).toISOString(),
   }, input.profile.device.deviceId, domain) as Promise<OwnerReconnectReceipt>
-}
-
-export async function createOwnerReconnectHistoryRequest(input: {
-  profile: LocalProfile; authorityView: IdentityAuthorityView; session: OwnerReconnectSession
-  challenge: OwnerReconnectChallenge; verified: VerifiedOwnerReconnectWorkspace; operation: OwnerReconnectHistoryOperation
-}): Promise<OwnerReconnectHistoryRequest> {
-  const session = validateSession(input.session, Date.now())
-  const view = await currentIdentityView(input.profile, input.authorityView)
-  const key = await authorizeIdentityDataDevice(view, input.profile.device.deviceId)
-  if (key !== input.profile.device.publicKey || input.profile.identity.personId !== input.challenge.payload.ownerPersonId ||
-      input.verified.workspaceId !== session.workspaceId || input.operation.workspaceId !== session.workspaceId) {
-    throw new Error("Owner reconnect history request identity changed")
-  }
-  return signEnvelope(input.profile.privateKeys.devicePrivateKey, {
-    kind: "mesh-owner-reconnect-history-read", version: 1, invitationId: session.invitationId,
-    workspaceId: session.workspaceId, ownerPersonId: input.profile.identity.personId,
-    ownerDeviceId: input.profile.device.deviceId, challengeDigest: await digest(input.challenge),
-    offerDigest: input.verified.offerDigest, requestId: crypto.randomUUID(), operation: input.operation,
-  }, input.profile.device.deviceId, domain) as Promise<OwnerReconnectHistoryRequest>
-}
-
-export async function verifyOwnerReconnectHistoryRequest(input: {
-  request: OwnerReconnectHistoryRequest; session: OwnerReconnectSession; hello: OwnerReconnectHello; challenge: OwnerReconnectChallenge;
-  offerDigest: string; now?: number
-}): Promise<void> {
-  const now = input.now ?? Date.now()
-  const payload = input.request?.payload
-  if (!payload || payload.kind !== "mesh-owner-reconnect-history-read" || payload.version !== 1 ||
-      payload.invitationId !== input.session.invitationId || payload.workspaceId !== input.session.workspaceId ||
-      payload.ownerPersonId !== input.challenge.payload.ownerPersonId || payload.ownerDeviceId !== input.challenge.payload.ownerDeviceId ||
-      payload.challengeDigest !== await digest(input.challenge) || payload.offerDigest !== input.offerDigest ||
-      payload.operation?.workspaceId !== input.session.workspaceId || Date.parse(input.session.expiresAt) <= now) {
-    throw new Error("Owner reconnect history request does not match the approved session")
-  }
-  const view = await verifyIdentityAuthorityView(input.hello.payload.ownerAuthorityView)
-  const key = await authorizeIdentityDataDevice(view, payload.ownerDeviceId)
-  if (input.request.signerKeyId !== payload.ownerDeviceId || key !== input.challenge.payload.ownerDevicePublicKey ||
-      !await verifyEnvelope(input.request, key, domain)) throw new Error("Owner reconnect history request has no active owner proof")
-}
-
-export async function createOwnerReconnectHistoryResponse(input: {
-  profile: LocalProfile; authorityView: IdentityAuthorityView; session: OwnerReconnectSession;
-  request: OwnerReconnectHistoryRequest; result: OwnerReconnectHistoryResponse["payload"]["result"]
-}): Promise<OwnerReconnectHistoryResponse> {
-  const view = await currentIdentityView(input.profile, input.authorityView)
-  const key = await authorizeIdentityDataDevice(view, input.profile.device.deviceId)
-  if (key !== input.profile.device.publicKey || input.request.payload.workspaceId !== input.session.workspaceId) {
-    throw new Error("Owner reconnect history source identity changed")
-  }
-  return signEnvelope(input.profile.privateKeys.devicePrivateKey, {
-    kind: "mesh-owner-reconnect-history-response", version: 1, invitationId: input.session.invitationId,
-    workspaceId: input.session.workspaceId, ownerPersonId: input.request.payload.ownerPersonId,
-    sourcePersonId: input.profile.identity.personId, requestId: input.request.payload.requestId,
-    offerDigest: input.request.payload.offerDigest, result: input.result,
-  }, input.profile.device.deviceId, domain) as Promise<OwnerReconnectHistoryResponse>
-}
-
-export async function verifyOwnerReconnectHistoryResponse(input: {
-  response: OwnerReconnectHistoryResponse; request: OwnerReconnectHistoryRequest;
-  session: OwnerReconnectSession; challenge: OwnerReconnectChallenge; sourceAuthorityView: IdentityAuthorityView
-}): Promise<OwnerReconnectHistoryResponse["payload"]["result"]> {
-  const payload = input.response?.payload
-  if (!payload || payload.kind !== "mesh-owner-reconnect-history-response" || payload.version !== 1 ||
-      payload.invitationId !== input.session.invitationId || payload.workspaceId !== input.session.workspaceId ||
-      payload.ownerPersonId !== input.challenge.payload.ownerPersonId || payload.sourcePersonId !== input.challenge.payload.sourcePersonId ||
-      payload.requestId !== input.request.payload.requestId || payload.offerDigest !== input.request.payload.offerDigest) {
-    throw new Error("Owner reconnect history response does not match the request")
-  }
-  const view = await verifyIdentityAuthorityView(input.sourceAuthorityView)
-  const key = await authorizeIdentityDataDevice(view, input.response.signerKeyId)
-  if (input.response.signerKeyId !== input.challenge.payload.sourceDeviceId ||
-      key !== input.challenge.payload.sourceDevicePublicKey || !await verifyEnvelope(input.response, key, domain)) {
-    throw new Error("Owner reconnect history response has no active source proof")
-  }
-  if (payload.result.kind === "error") throw new Error(payload.result.message)
-  return payload.result
 }
 
 export async function verifyOwnerReconnectReceipt(input: {
@@ -802,95 +597,55 @@ async function verifyApprovalForChallenge(approval: OwnerReconnectApproval, chal
   }
 }
 
-async function verifySourceReadAccess(source: OwnerReconnectSourceState, profile: LocalProfile,
-  identityView: IdentityAuthorityView, workspaceId: string, now: number, ephemeralEndpointId?: string): Promise<"editor" | "visitor"> {
-  validateOwnerWorkspace(source.workspace, workspaceId, source.workspaceAuthority.authority.currentOwner.personId)
-  const storage = ownerReconnectStorage(source)
-  if (storage && storage.replicaConfig.workspaceId !== workspaceId) throw new Error("Owner reconnect source workspace config mismatch")
-  const owner = source.workspaceAuthority.authority.currentOwner
-  const scope = validateCurrentScope(source.scopeAuthoritySnapshot, workspaceId, now)
-  if (scope.scopeId !== workspaceId || scope.controller.personId !== owner.personId || scope.controller.publicKey !== owner.publicKey) {
+async function verifySourceReadAccess(source: OwnerReconnectSourceState,
+  profile: { identity: { personId: string }; device: { deviceId: string } },
+  workspaceId: string, now: number, endpoint: string): Promise<"editor" | "visitor"> {
+  if (typeof source.title !== "string" || !source.title.trim() || source.title.length > 512) {
+    throw new Error("Invalid owner reconnect board title")
+  }
+  const { workspaceAuthority: authority, scopeAuthoritySnapshot, grant, meshEnvelope: envelope } = source
+  const owner = authority.currentOwner
+  const scope = validateCurrentScope(scopeAuthoritySnapshot, workspaceId, now)
+  if (scope.controller.personId !== owner.personId || scope.controller.publicKey !== owner.publicKey) {
     throw new Error("Rusty scope controller differs from current workspace owner")
   }
-  await verifyOwnerReconnectMeshEnvelope(source.meshEnvelope, source.grant, source.workspaceAuthority.authority,
-    source.scopeAuthoritySnapshot, workspaceId, profile.identity.personId, profile.device.deviceId, ephemeralEndpointId, now)
-  if (storage) {
-    validateReplicaConfig(storage.replicaConfig, workspaceId, storage.replicaConfig.scopeId)
-    await verifyOwnerStorageProof(storage.ownerStorageProof, storage.replicaConfig, source.scopeAuthoritySnapshot,
-      source.workspaceAuthority.authority, workspaceId, owner)
-  }
-  const grant = source.grant
-  if (!grant || grant.payload.workspaceId !== workspaceId || grant.payload.personId !== profile.identity.personId ||
-      (grant.payload.role !== "editor" && grant.payload.role !== "visitor")) {
-    throw new Error("Owner reconnect source has no current read grant")
-  }
-  const authority = source.workspaceAuthority.authority
-  const grantEpoch = grant.payload.accessEpoch ?? 1
-  const hasActiveDeparture = authority.departures.some((entry: any) => entry?.record?.payload?.personId === profile.identity.personId &&
-    Number.isSafeInteger(entry.record.payload.accessEpoch) && entry.record.payload.accessEpoch >= grantEpoch)
-  const hasActiveRevocation = authority.revocations.some((entry: any) => entry?.payload?.personId === profile.identity.personId &&
-    Number.isSafeInteger(entry.payload.epoch) && entry.payload.epoch >= grantEpoch)
-  const hasActiveDeviceRevocation = authority.deviceRevocations.some((entry: any) => {
-    const payload = entry?.record?.payload ?? entry?.payload
-    return payload?.personId === profile.identity.personId && payload?.deviceId === profile.device.deviceId
-  })
-  if (hasActiveDeparture || hasActiveRevocation || hasActiveDeviceRevocation) {
-    throw new Error("Owner reconnect source workspace access is revoked")
-  }
-  const role = meshRustRuntime().state.decideWorkspaceAccess({ snapshot: source.workspaceAccessSnapshot,
-    identity: { personId: profile.identity.personId, publicKey: profile.identity.publicKey, certificates: identityView.certificates },
-    deviceId: profile.device.deviceId, grant,
-    departures: (source.workspaceAuthority.authority.departures ?? []) as unknown[] }, now)
-  if (role !== grant.payload.role) throw new Error("Owner reconnect source has no current workspace read access")
-  return role
-}
-
-async function verifyOwnerReconnectMeshEnvelope(envelope: OwnerReconnectMeshEnvelope, grant: WorkspaceGrant,
-  authority: OwnerReconnectAuthority, scopeAuthoritySnapshot: unknown, workspaceId: string, sourcePersonId: string,
-  sourceDeviceId: string, ephemeralEndpointId: string | undefined, now: number): Promise<void> {
+  const { personId } = profile.identity
+  const { deviceId } = profile.device
+  verifyOwnerMembershipProof(authority, grant, personId, deviceId, workspaceId, owner, now)
   const state = meshRustRuntime().state
-  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope) ||
-      envelope.workspaceId !== workspaceId || envelope.ownerPersonId !== authority.currentOwner.personId ||
-      envelope.ownerPublicKey !== authority.currentOwner.publicKey ||
-      canonicalizeJson(envelope.scopeAuthoritySnapshot) !== canonicalizeJson(scopeAuthoritySnapshot) ||
+  if (!envelope || envelope.workspaceId !== workspaceId || envelope.ownerPersonId !== owner.personId ||
+      envelope.ownerPublicKey !== owner.publicKey || canonicalizeJson(envelope.scopeAuthoritySnapshot) !== canonicalizeJson(scopeAuthoritySnapshot) ||
       !state.isWorkspaceEnvelope(envelope, now)) {
     throw new Error("Owner reconnect source has no current durable mesh invitation")
   }
-  state.planInvitationCredential({ workspaceId, envelope, previousCredential: null, previousAuthority: null,
-    localPersonId: sourcePersonId, localGrant: grant, updatedAt: new Date(now).toISOString() })
-
-  const peers = envelope.peers.filter((value: unknown) => {
-    const payload = value && typeof value === "object" && !Array.isArray(value)
-      ? (value as { advertisement?: { payload?: unknown }; signed?: { payload?: unknown }; payload?: unknown }).advertisement?.payload ??
-        (value as { signed?: { payload?: unknown }; payload?: unknown }).signed?.payload ??
-        (value as { payload?: unknown }).payload
-      : undefined
-    return payload && typeof payload === "object" && !Array.isArray(payload) &&
-      (payload as { workspaceId?: unknown }).workspaceId === workspaceId &&
-      (payload as { personId?: unknown }).personId === sourcePersonId &&
-      (payload as { deviceId?: unknown }).deviceId === sourceDeviceId
-  })
-  if (!peers.length) throw new Error("Owner reconnect source has no persistent workspace route")
-
-  let hasPersistentSourceRoute = false
-  for (const peer of peers) {
-    const verified = state.verifyWorkspaceMemberBundle(peer, {
-      workspaceId, ownerPersonId: authority.currentOwner.personId,
-      ownerPublicKey: authority.currentOwner.publicKey,
-      ownerCertificates: envelope.ownerCertificates,
-      ownerHistory: (envelope.ownerHistory ?? [authority.currentOwner]) as unknown[],
-      allowStaleRoute: false,
-    }, now) as { payload?: { personId?: string; deviceId?: string; endpoint?: string; instanceId?: string };
-      grant?: WorkspaceGrant; role?: string }
-    if (verified.payload?.personId !== sourcePersonId || verified.payload.deviceId !== sourceDeviceId ||
-        canonicalizeJson(verified.grant) !== canonicalizeJson(grant) || verified.role !== grant.payload.role) continue
-    if (typeof verified.payload.endpoint === "string" && verified.payload.endpoint.length > 0 &&
-        typeof verified.payload.instanceId === "string" && verified.payload.instanceId.length > 0 &&
-        (!ephemeralEndpointId || verified.payload.endpoint !== ephemeralEndpointId)) {
-      hasPersistentSourceRoute = true
-    }
+  const credential = state.planInvitationCredential({ workspaceId, envelope, previousCredential: null, previousAuthority: null,
+    localPersonId: personId, localGrant: grant, updatedAt: new Date(now).toISOString() })
+  if (state.hasAuthorityConflict(credential) || state.isGrantRevoked(credential, personId, grant) ||
+      state.hasLeftWorkspace(credential, personId, grant) || state.isDeviceRevoked(credential, personId, deviceId)) {
+    throw new Error("Owner reconnect source workspace access is revoked")
   }
-  if (!hasPersistentSourceRoute) throw new Error("Owner reconnect source has no persistent workspace route")
+  const verifyRoute = (peer: unknown) => {
+    const verified = state.verifyWorkspaceMemberBundle(peer, { workspaceId, ownerPersonId: owner.personId,
+      ownerPublicKey: owner.publicKey, ownerCertificates: envelope.ownerCertificates,
+      ownerHistory: envelope.ownerHistory ?? [owner], allowStaleRoute: false }, now) as {
+      payload: { personId: string; deviceId: string; endpoint: string }; grant?: WorkspaceGrant; role: string
+    }
+    if (verified.payload.personId !== personId || verified.payload.deviceId !== deviceId ||
+        canonicalizeJson(verified.grant) !== canonicalizeJson(grant) || verified.role !== grant.payload.role) {
+      throw new Error("Owner reconnect source route does not match its signed board grant")
+    }
+    return verified.payload.endpoint
+  }
+  if (verifyRoute(source.sourcePeer) !== endpoint) throw new Error("Owner reconnect source route differs from the pairing endpoint")
+  if (!envelope.peers.some(peer => {
+    try { return verifyRoute(peer) !== endpoint } catch { return false }
+  })) throw new Error("Owner reconnect source has no persistent workspace route")
+  const storage = ownerReconnectStorage(source)
+  if (storage) {
+    validateReplicaConfig(storage.replicaConfig, workspaceId, storage.replicaConfig.scopeId)
+    await verifyOwnerStorageProof(storage.ownerStorageProof, storage.replicaConfig, scopeAuthoritySnapshot, authority, workspaceId, owner)
+  }
+  return grant.payload.role as "editor" | "visitor"
 }
 
 function ownerReconnectStorage(source: { replicaConfig?: unknown; ownerStorageProof?: unknown }):
@@ -962,18 +717,14 @@ async function verifyOwnerStorageProof(proof: OwnerReconnectOwnerStorageProof, c
   const allowedKeys = [...commonKeys, "readTokenHash", "writeTokenHash", "subjectPersonId", "subjectPublicKey", "grantId",
     "policyEpoch", "actions", "workspaceGrant", "scopeAuthority"]
   if (!payload || !proof || !Array.isArray(proof.certificates) || proof.certificates.length < 1 || proof.certificates.length > 32 ||
-      payload.kind !== "workspace-rusty-access" || (payload.version !== 1 && payload.version !== 2) ||
+      payload.kind !== "workspace-rusty-access" || payload.version !== 2 ||
       Object.keys(payload).some(key => !allowedKeys.includes(key)) ||
       commonKeys.some(key => !Object.hasOwn(payload, key)) ||
       payload.ownerPersonId !== owner.personId || payload.workspaceId !== workspaceId ||
       canonicalizeJson(payload.connection) !== canonicalizeJson(ownerStorageConnection(config))) {
     throw new Error("Owner reconnect storage proof does not bind the existing Rusty connection")
   }
-  if (payload.version === 1) {
-    if (Object.keys(payload).some(key => ![...commonKeys, "writeTokenHash"].includes(key)) || typeof payload.writeTokenHash !== "string") {
-      throw new Error("Invalid legacy owner reconnect storage proof")
-    }
-  } else if (payload.readTokenHash === undefined || payload.workspaceGrant === undefined || payload.scopeAuthority === undefined ||
+  if (payload.readTokenHash === undefined || payload.workspaceGrant === undefined || payload.scopeAuthority === undefined ||
       payload.subjectPersonId === undefined || payload.subjectPublicKey === undefined || payload.grantId === undefined ||
       payload.policyEpoch === undefined || payload.actions === undefined ||
       canonicalizeJson(payload.scopeAuthority) !== canonicalizeJson(scopeAuthoritySnapshot)) {
@@ -1004,14 +755,6 @@ function normalizeOwnerReplicaConfig(config: OwnerReplicaConfig): OwnerReplicaCo
   return Object.fromEntries(Object.entries(config).filter(([key]) => !localFields.has(key))) as OwnerReplicaConfig
 }
 
-function validateOwnerWorkspace(workspace: unknown, workspaceId: string, ownerPersonId: string): void {
-  if (!workspace || typeof workspace !== "object" || Array.isArray(workspace)) throw new Error("Invalid owner reconnect workspace")
-  const value = workspace as Record<string, unknown>
-  if (value.id !== workspaceId || typeof value.bytes !== "string" || !value.bytes || !ownerPersonId) {
-    throw new Error("Owner reconnect workspace binding mismatch")
-  }
-}
-
 function validateReplicaConfig(config: OwnerReplicaConfig, workspaceId: string, scopeId: string): void {
   const allowed = new Set(["origin", "scopeId", "servicePublicKey", "readToken", "writeToken", "policyRevision", "client", "clientBuild",
     "purpose", "workspaceId", "keyEpoch", "contentKey", "historicalContentKeys", "historicalContentKeyVariants",
@@ -1030,62 +773,12 @@ function validateReplicaConfig(config: OwnerReplicaConfig, workspaceId: string, 
   if (decodeBlindBytes(config.contentKey).byteLength !== 32) throw new Error("Invalid owner replica content key")
 }
 
-function ownerRecoveryAdmissionInput(workspace: unknown, proof: OwnerReconnectWorkspaceProof, snapshotValue: unknown,
-  known: unknown, workspaceId: string, now: number): OwnerReconnectAdmissionInput {
-  validateOwnerWorkspace(workspace, workspaceId, proof.authority.currentOwner.personId)
-  const bundle = proof as OwnerReconnectWorkspaceProof & { authority: OwnerReconnectAuthority; records?: unknown[]; pages?: unknown[][] }
-  const records = bundle.version === 1 ? bundle.records ?? [] : (bundle.pages ?? []).flat()
-  const snapshot = snapshotValue as Record<string, unknown>
-  if (!snapshot || snapshot.workspaceId !== workspaceId) throw new Error("Owner reconnect causal snapshot mismatch")
-  const workspaceBytes = fromBase64Url((workspace as { bytes: string }).bytes)
-  const accessBytes = snapshot.document instanceof Uint8Array ? snapshot.document
-    : typeof snapshot.document === "string" ? fromBase64Url(snapshot.document)
-      : Uint8Array.from(snapshot.document as number[])
-  if (toBase64Url(workspaceBytes) !== toBase64Url(accessBytes)) throw new Error("Owner reconnect document differs from its causal proof")
-  const existing = known as { genesisOwner?: WorkspaceAuthority; currentOwner?: WorkspaceAuthority } | undefined
-  if (existing?.genesisOwner && canonicalizeJson(existing.genesisOwner) !== canonicalizeJson(bundle.authority.genesisOwner)) {
-    throw new Error("Owner reconnect conflicts with known workspace genesis")
-  }
-  return { records,
-    snapshot: { ...snapshot, ownershipTransfers: bundle.authority.ownershipTransfers,
-      successionClaims: bundle.authority.successionClaims, revocations: bundle.authority.revocations,
-      deviceRevocations: bundle.authority.deviceRevocations, departures: bundle.authority.departures }, nowMs: now }
-}
-
-function captureAccessSnapshot(value: unknown): unknown {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid owner reconnect causal snapshot")
-  const snapshot = value as Record<string, unknown>
-  const document = snapshot.document
-  const bytes = document instanceof Uint8Array ? document
-    : Array.isArray(document) && document.every(item => Number.isInteger(item) && item >= 0 && item <= 255)
-      ? Uint8Array.from(document as number[])
-      : undefined
-  if (!bytes) throw new Error("Owner reconnect causal snapshot has no document bytes")
-  return { ...snapshot, document: toBase64Url(bytes) }
-}
-
-function restoreAccessSnapshot(value: unknown): unknown {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid owner reconnect causal snapshot")
-  const snapshot = value as Record<string, unknown>
-  if (typeof snapshot.document !== "string") throw new Error("Owner reconnect causal snapshot has no document bytes")
-  return { ...snapshot, document: fromBase64Url(snapshot.document) }
-}
-
 async function currentIdentityView(profile: LocalProfile, view: IdentityAuthorityView): Promise<VerifiedIdentityAuthorityView> {
   const verified = await verifyIdentityAuthorityView(view)
   if (verified.personId !== profile.identity.personId || verified.identityPublicKey !== profile.identity.publicKey) {
     throw new Error("Owner reconnect Identity authority does not match the current profile")
   }
   return verified
-}
-
-function unavailableHistorySource(): OwnerReconnectHistorySource {
-  const unavailable = async (): Promise<never> => { throw new Error("Owner reconnect source history reader is unavailable") }
-  return { readBaseline: unavailable, readDocument: unavailable, readObject: unavailable }
-}
-
-async function publicKeyForDevice(view: VerifiedIdentityAuthorityView, deviceId: string): Promise<string> {
-  return authorizeIdentityDataDevice(view, deviceId)
 }
 
 async function keyId(publicKey: string): Promise<string> {

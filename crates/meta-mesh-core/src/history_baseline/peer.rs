@@ -4,6 +4,7 @@ use super::{
     VerifiedReceivedHistoryBaseline,
     receive::{verify_owner_attested_core, verify_received_receipt},
 };
+use crate::causal_admission::CausalAdmissionStatus;
 use crate::history_capture::{
     HistoryArchiveBytesReference, HistoryArchivePlaintextReader, HistoryCapturedChange,
     source::{BoundedSource, HistoryArchiveSource, PlaintextSource, index_record},
@@ -100,7 +101,16 @@ fn verify_peer_history_baseline(
             return Err("Peer archive source reference exceeds its signed bounds".into());
         }
     }
-    verify_frontier_records(&received, &payload.source_heads, &mut source)?;
+    verify_frontier_records(
+        &received,
+        payload.source_heads.iter().chain(
+            catalogue
+                .source_genesis
+                .iter()
+                .filter(|hash| !payload.source_heads.contains(hash)),
+        ),
+        &mut source,
+    )?;
     source.ensure_current()?;
     Ok(received)
 }
@@ -122,13 +132,13 @@ pub fn verify_peer_history_frontier(
     reader.ensure_current()?;
     let mut plaintext = PlaintextSource { reader };
     let mut source = BoundedSource::new(&mut plaintext, 64 * 1024 * 1024, 16_384);
-    verify_frontier_records(basis, heads, &mut source)?;
+    verify_frontier_records(basis, heads.iter(), &mut source)?;
     source.ensure_current()
 }
 
-fn verify_frontier_records(
+fn verify_frontier_records<'a>(
     basis: &VerifiedReceivedHistoryBaseline,
-    heads: &[String],
+    heads: impl Iterator<Item = &'a String>,
     source: &mut impl HistoryArchiveSource,
 ) -> Result<(), String> {
     let payload = &basis.envelope().payload;
@@ -151,6 +161,9 @@ fn verify_frontier_records(
             || record.authority_revision != catalogue.authority_revision
             || record.capture_revision != catalogue.capture_revision
             || record.admission_policy != payload.admission_policy
+            || catalogue.source_genesis.as_ref() == Some(hash)
+                && (record.dependency_count != 0
+                    || !matches!(record.observation, CausalAdmissionStatus::Admitted { .. }))
         {
             return Err("Peer archive does not cover the signed original source frontier".into());
         }

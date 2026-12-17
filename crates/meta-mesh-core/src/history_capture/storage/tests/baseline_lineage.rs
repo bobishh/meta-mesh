@@ -608,6 +608,16 @@ fn given_archived_entity_versions_when_reading_one_then_verify_exact_dependency_
         &mut reader,
     )
     .unwrap();
+    let listed = crate::history_capture::list_archived_peer_entity_changes(
+        &received, "item-1", &mut Plain::from(&objects),
+    ).unwrap();
+    assert!(listed.iter().any(|entry| entry.hash == admitted_hash));
+    assert!(crate::history_capture::list_archived_peer_entity_changes(
+        &received, "different-item", &mut Plain::from(&objects),
+    ).is_err());
+    assert!(crate::history_capture::list_archived_peer_entity_changes(
+        &received, "item-1", &mut Plain(BTreeMap::new()),
+    ).is_err());
     let selected = crate::history_capture::read_archived_entity_version(
         &received,
         &scope,

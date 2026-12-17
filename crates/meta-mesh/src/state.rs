@@ -16,65 +16,6 @@ use wasm_bindgen::prelude::*;
 const MAX_WASM_HISTORY_CAPTURE_BYTES: usize = 512 * 1024 * 1024;
 
 #[wasm_bindgen]
-pub struct WasmMeshAuthenticatedSessions {
-    inner: meta_mesh_core::MeshAuthenticatedSessions,
-}
-
-#[wasm_bindgen]
-impl WasmMeshAuthenticatedSessions {
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> Self {
-        Self {
-            inner: meta_mesh_core::MeshAuthenticatedSessions::default(),
-        }
-    }
-
-    pub fn admit(
-        &mut self,
-        handshake: JsValue,
-        snapshot: JsValue,
-        remote_endpoint: &str,
-        now_ms: f64,
-    ) -> Result<JsValue, JsValue> {
-        let handshake: serde_json::Value = from_value(handshake)?;
-        let snapshot: WorkspaceWriteAuthorizationSnapshot = from_value(snapshot)?;
-        let admitted = self
-            .inner
-            .admit(
-                handshake,
-                &snapshot,
-                remote_endpoint,
-                i128::from(integer(now_ms, "Invalid member timestamp")?),
-            )
-            .map_err(js_error)?;
-        to_value(&admitted)
-    }
-
-    pub fn peer(&self, workspace_id: &str, remote_endpoint: &str) -> Result<JsValue, JsValue> {
-        to_value(&self.inner.peer(workspace_id, remote_endpoint))
-    }
-
-    pub fn refresh(&mut self, snapshot: JsValue, now_ms: f64) -> Result<JsValue, JsValue> {
-        let snapshot: WorkspaceWriteAuthorizationSnapshot = from_value(snapshot)?;
-        let evicted = self
-            .inner
-            .refresh(
-                &snapshot,
-                i128::from(integer(now_ms, "Invalid member timestamp")?),
-            )
-            .map_err(js_error)?;
-        to_value(&evicted)
-    }
-
-    pub fn remove(&mut self, workspace_id: &str, remote_endpoint: &str) -> bool {
-        self.inner.remove(workspace_id, remote_endpoint)
-    }
-    pub fn clear(&mut self) {
-        self.inner.clear();
-    }
-}
-
-#[wasm_bindgen]
 pub struct WasmStateCore;
 
 /// Native-verified cold baseline candidate. Construction performs archive,
@@ -227,53 +168,6 @@ impl meta_mesh_core::history_capture::HistoryArchiveWriter for WasmEncryptedHist
             return Err("History archive sink must queue a durable write synchronously".into());
         }
         self.ensure_current()
-    }
-}
-
-struct WasmPeerHistoryArchiveWriter {
-    sink: Function,
-    guard: Function,
-    bytes: usize,
-    objects: usize,
-}
-
-impl meta_mesh_core::history_capture::HistoryArchiveWriter for WasmPeerHistoryArchiveWriter {
-    fn write(
-        &mut self,
-        object_id: &str,
-        bytes: &[u8],
-        _binding: &meta_mesh_core::history_capture::HistoryArchiveObjectBinding,
-    ) -> Result<(), String> {
-        let current = self
-            .guard
-            .call0(&JsValue::NULL)
-            .map_err(|_| "History archive writer authority changed")?;
-        if !current.is_undefined() {
-            return Err("History archive writer guard must return no value".into());
-        }
-        self.bytes = self
-            .bytes
-            .checked_add(bytes.len())
-            .ok_or("History archive size overflow")?;
-        self.objects = self
-            .objects
-            .checked_add(1)
-            .ok_or("History archive object count overflow")?;
-        if self.bytes > MAX_WASM_HISTORY_CAPTURE_BYTES || self.objects > 1_048_576 {
-            return Err("History archive exceeds the bounded Native sink limit".into());
-        }
-        let result = self
-            .sink
-            .call2(
-                &JsValue::NULL,
-                &JsValue::from_str(object_id),
-                &js_sys::Uint8Array::from(bytes),
-            )
-            .map_err(|_| "History archive sink rejected object")?;
-        if !result.is_undefined() {
-            return Err("History archive sink must accept writes synchronously".into());
-        }
-        Ok(())
     }
 }
 
@@ -534,37 +428,6 @@ impl WasmVerifiedHistoryArchiveCapture {
         Ok(WasmVerifiedHistoryRebase { inner: rebase })
     }
 
-    /// Prepare an owner-attested checkpoint backed by the local archive sink.
-    #[wasm_bindgen(js_name = writePeerHistoryProposal)]
-    pub fn write_peer_history_proposal(
-        &self,
-        rebase: &WasmVerifiedHistoryRebase,
-        scope_authority_raw: JsValue,
-        sink: Function,
-        guard: Function,
-    ) -> Result<JsValue, JsValue> {
-        write_peer_history_proposal(self, rebase, scope_authority_raw, None, sink, guard)
-    }
-
-    #[wasm_bindgen(js_name = writePeerHistoryProposalFromParent)]
-    pub fn write_peer_history_proposal_from_parent(
-        &self,
-        rebase: &WasmVerifiedHistoryRebase,
-        scope_authority_raw: JsValue,
-        previous: &WasmVerifiedHistoryBaselineAttestation,
-        sink: Function,
-        guard: Function,
-    ) -> Result<JsValue, JsValue> {
-        write_peer_history_proposal(
-            self,
-            rebase,
-            scope_authority_raw,
-            Some(previous),
-            sink,
-            guard,
-        )
-    }
-
     /// Independently derive the catalogue again and verify every encrypted
     /// data/directory locator against the supplied ciphertext objects.
     #[wasm_bindgen(js_name = verifyStorageDirectory)]
@@ -668,32 +531,6 @@ impl WasmVerifiedHistoryArchiveCapture {
             current_source_raw,
         )
     }
-}
-
-fn write_peer_history_proposal(
-    capture: &WasmVerifiedHistoryArchiveCapture,
-    rebase: &WasmVerifiedHistoryRebase,
-    scope_authority_raw: JsValue,
-    previous: Option<&WasmVerifiedHistoryBaselineAttestation>,
-    sink: Function,
-    guard: Function,
-) -> Result<JsValue, JsValue> {
-    let scope = strict_protocol_value(scope_authority_raw)?;
-    let parent = previous.map_or(
-        meta_mesh_core::history_baseline::HistoryBaselineParent::Initial,
-        |value| meta_mesh_core::history_baseline::HistoryBaselineParent::Previous(&value.inner),
-    );
-    let mut writer = WasmPeerHistoryArchiveWriter {
-        sink,
-        guard,
-        bytes: 0,
-        objects: 0,
-    };
-    let proposal = capture
-        .inner
-        .propose_peer_history_baseline(&rebase.inner, parent, &scope, &mut writer)
-        .map_err(js_error)?;
-    to_value(proposal.payload())
 }
 
 fn history_owner_proposal(
@@ -1354,35 +1191,9 @@ impl WasmStateCore {
         to_value(&meta_mesh_core::partition_credentials(input).map_err(js_error)?)
     }
 
-    #[wasm_bindgen(js_name = ownedWorkspaceIds)]
-    pub fn owned_workspace_ids(
-        credentials: JsValue,
-        person_id: &str,
-        public_key: &str,
-    ) -> Result<JsValue, JsValue> {
-        let credentials: Vec<serde_json::Value> = from_value(credentials)?;
-        to_value(&meta_mesh_core::owned_workspace_ids(
-            &credentials,
-            person_id,
-            public_key,
-        ))
-    }
-
-    #[wasm_bindgen(js_name = planAuthorityImport)]
-    pub fn plan_authority_import(
-        kind: &str,
-        has_revocations: bool,
-        has_transfers: bool,
-    ) -> Result<JsValue, JsValue> {
-        to_value(
-            &meta_mesh_core::plan_authority_import(kind, has_revocations, has_transfers)
-                .map_err(js_error)?,
-        )
-    }
-
-    #[wasm_bindgen(js_name = planMeshHandshakeAuthorityImport)]
-    pub fn plan_mesh_handshake_authority_import() -> Result<JsValue, JsValue> {
-        to_value(&meta_mesh_core::plan_mesh_handshake_authority_import().map_err(js_error)?)
+    #[wasm_bindgen(js_name = planInvitationAuthorityImport)]
+    pub fn plan_invitation_authority_import(has_revocations: bool) -> Result<JsValue, JsValue> {
+        to_value(&meta_mesh_core::plan_invitation_authority_import(has_revocations))
     }
 
     #[wasm_bindgen(js_name = selectMeshHandshakeBundle)]
@@ -1397,25 +1208,6 @@ impl WasmStateCore {
             local_device_id,
             local_instance_id,
         ))
-    }
-
-    #[wasm_bindgen(js_name = shouldAdvertiseOwnerWorkspaceIds)]
-    pub fn should_advertise_owner_workspace_ids(
-        credential_owner_person_id: &str,
-        local_person_id: &str,
-        remote_person_id: &str,
-    ) -> bool {
-        meta_mesh_core::should_advertise_owner_workspace_ids(
-            credential_owner_person_id,
-            local_person_id,
-            remote_person_id,
-        )
-    }
-
-    #[wasm_bindgen(js_name = meshHandshakeFeatures)]
-    pub fn mesh_handshake_features(raw: JsValue) -> Result<JsValue, JsValue> {
-        let capabilities: Vec<String> = from_value(raw)?;
-        to_value(&meta_mesh_core::mesh_handshake_features(&capabilities))
     }
 
     #[wasm_bindgen(js_name = credentialBelongsToProfile)]
@@ -1449,28 +1241,10 @@ impl WasmStateCore {
         ))
     }
 
-    #[wasm_bindgen(js_name = missingOwnerWorkspaces)]
-    pub fn missing_owner_workspaces(owned: JsValue, remote: JsValue) -> Result<JsValue, JsValue> {
-        let owned: Vec<String> = from_value(owned)?;
-        let remote: serde_json::Value = from_value(remote)?;
-        to_value(&meta_mesh_core::missing_owner_workspaces(&owned, &remote))
-    }
-
     #[wasm_bindgen(js_name = planGuestAdvertisements)]
     pub fn plan_guest_advertisements(raw: JsValue) -> Result<JsValue, JsValue> {
         let input: meta_mesh_core::GuestAdvertisementInput = from_value(raw)?;
         to_value(&meta_mesh_core::plan_guest_advertisements(input).map_err(js_error)?)
-    }
-
-    #[wasm_bindgen(js_name = validateOwnerWorkspaceOffer)]
-    pub fn validate_owner_workspace_offer(
-        raw: JsValue,
-        remote_person_id: &str,
-        local_person_id: &str,
-    ) -> Result<String, JsValue> {
-        let raw: serde_json::Value = from_value(raw)?;
-        meta_mesh_core::validate_owner_workspace_offer(&raw, remote_person_id, local_person_id)
-            .map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = knowsWorkspaceIssuer)]
@@ -1515,11 +1289,6 @@ impl WasmStateCore {
             &meta_mesh_core::plan_workspace_authority_recovery(input, now_ms as i128)
                 .map_err(js_error)?,
         )
-    }
-
-    #[wasm_bindgen(js_name = planCatalogMerge)]
-    pub fn plan_catalog_merge() -> Result<JsValue, JsValue> {
-        to_value(&meta_mesh_core::plan_catalog_merge())
     }
 
     #[wasm_bindgen(js_name = selectOwnershipTransfer)]
@@ -1586,12 +1355,6 @@ impl WasmStateCore {
             person_id,
             device_id,
         ))
-    }
-
-    #[wasm_bindgen(js_name = planDialSchedule)]
-    pub fn plan_dial_schedule(raw: JsValue) -> Result<JsValue, JsValue> {
-        let input: meta_mesh_core::DialScheduleInput = from_value(raw)?;
-        to_value(&meta_mesh_core::plan_dial_schedule(input).map_err(js_error)?)
     }
 
     #[wasm_bindgen(js_name = planOwnerCertificateRefresh)]
@@ -1663,18 +1426,6 @@ impl WasmStateCore {
         )
     }
 
-    #[wasm_bindgen(js_name = encodeWorkspaceSet)]
-    pub fn encode_workspace_set(entries: JsValue) -> Result<Vec<u8>, JsValue> {
-        let entries: Vec<meta_mesh_core::WorkspaceSetEntry> = from_value(entries)?;
-        meta_mesh_core::encode_workspace_set(&entries).map_err(js_error)
-    }
-
-    #[wasm_bindgen(js_name = decodeWorkspaceSet)]
-    pub fn decode_workspace_set(bytes: &[u8], allowed_ids: JsValue) -> Result<JsValue, JsValue> {
-        let allowed_ids: Vec<String> = from_value(allowed_ids)?;
-        to_value(&meta_mesh_core::decode_workspace_set(bytes, &allowed_ids).map_err(js_error)?)
-    }
-
     #[wasm_bindgen(js_name = planAuthorityCommand)]
     pub fn plan_authority_command(raw: JsValue) -> Result<JsValue, JsValue> {
         let input: meta_mesh_core::AuthorityCommandInput = from_value(raw)?;
@@ -1723,77 +1474,6 @@ impl WasmStateCore {
         )
         .map_err(js_error)?;
         to_value(&catalog)
-    }
-
-    #[wasm_bindgen(js_name = validateMeshHandshake)]
-    pub fn validate_mesh_handshake(
-        raw: JsValue,
-        expected_workspace_id: Option<String>,
-    ) -> Result<JsValue, JsValue> {
-        let raw: serde_json::Value = from_value(raw)?;
-        let handshake =
-            meta_mesh_core::validate_mesh_handshake(raw, expected_workspace_id.as_deref())
-                .map_err(js_error)?;
-        to_value(&handshake)
-    }
-
-    #[wasm_bindgen(js_name = encodeMeshHandshake)]
-    pub fn encode_mesh_handshake(
-        frame_type: &str,
-        secret: &str,
-        raw: JsValue,
-    ) -> Result<Vec<u8>, JsValue> {
-        let raw: serde_json::Value = from_value(raw)?;
-        meta_mesh_core::encode_mesh_handshake(frame_type, secret, raw).map_err(js_error)
-    }
-
-    #[wasm_bindgen(js_name = inspectMeshHandshake)]
-    pub fn inspect_mesh_handshake(frame: &[u8]) -> Result<JsValue, JsValue> {
-        let header = meta_mesh_core::inspect_mesh_handshake(frame).map_err(js_error)?;
-        to_value(&serde_json::json!({ "type": header.frame_type, "secret": header.secret }))
-    }
-
-    #[wasm_bindgen(js_name = decodeMeshHandshake)]
-    pub fn decode_mesh_handshake(
-        frame: &[u8],
-        expected_type: &str,
-        secret: &str,
-        workspace_id: &str,
-    ) -> Result<JsValue, JsValue> {
-        let handshake =
-            meta_mesh_core::decode_mesh_handshake(frame, expected_type, secret, workspace_id)
-                .map_err(js_error)?;
-        to_value(&handshake)
-    }
-
-    #[wasm_bindgen(js_name = admitMeshPeer)]
-    pub fn admit_mesh_peer(
-        handshake: JsValue,
-        snapshot: JsValue,
-        remote_endpoint: &str,
-        now_ms: f64,
-    ) -> Result<JsValue, JsValue> {
-        let handshake: serde_json::Value = from_value(handshake)?;
-        let snapshot: WorkspaceWriteAuthorizationSnapshot = from_value(snapshot)?;
-        let admitted = meta_mesh_core::admit_mesh_peer(
-            handshake,
-            &snapshot,
-            remote_endpoint,
-            i128::from(integer(now_ms, "Invalid member timestamp")?),
-        )
-        .map_err(js_error)?;
-        to_value(&admitted)
-    }
-
-    #[wasm_bindgen(js_name = meshCapabilities)]
-    pub fn mesh_capabilities() -> Result<JsValue, JsValue> {
-        to_value(&meta_mesh_core::MESH_CAPABILITIES)
-    }
-
-    #[wasm_bindgen(js_name = validateMeshCapabilities)]
-    pub fn validate_mesh_capabilities(capabilities: JsValue) -> Result<(), JsValue> {
-        let capabilities: Vec<String> = from_value(capabilities)?;
-        meta_mesh_core::validate_mesh_capabilities(&capabilities).map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = verifyWorkspaceMemberBundle)]

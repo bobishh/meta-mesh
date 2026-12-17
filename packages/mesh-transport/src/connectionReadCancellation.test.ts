@@ -15,6 +15,25 @@ function connection(peer: string, read: () => Promise<Uint8Array>): IrohConnecti
 }
 async function settle() { for (let pass = 0; pass < 12; pass++) await Promise.resolve() }
 
+it("Given a timed-out probe resets its stream, when another stream shares the peer budget, then its pending read releases without closing the healthy connection", async () => {
+  vi.useFakeTimers()
+  const peer = crypto.randomUUID()
+  const failed = meshNetworkConnection(connection(peer, () => new Promise(() => {})), limits)
+  const stream = await failed.openStream()
+  const stalled = stream.read().catch(error => error)
+  await settle()
+  const healthyRead = vi.fn(async () => new Uint8Array([9]))
+  const healthy = meshNetworkConnection(connection(peer, healthyRead), limits)
+  const result = (await healthy.openStream()).read()
+  await settle()
+  expect(healthyRead).not.toHaveBeenCalled()
+  await stream.reset?.()
+  await settle()
+  expect(await stalled).toBeInstanceOf(MeshNetworkError)
+  await expect(result).resolves.toEqual(new Uint8Array([9]))
+  await Promise.all([failed.close(), healthy.close()])
+})
+
 it("Given active and queued reads on a failed route, when its connection closes, then both cancel immediately and a replacement route can read", async () => {
   vi.useFakeTimers()
   const peer = crypto.randomUUID()

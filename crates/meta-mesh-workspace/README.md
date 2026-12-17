@@ -14,7 +14,7 @@ workspace. Inject a request signer for scopes that require Identity proofs.
 
 | Reference behavior | Owner |
 | --- | --- |
-| Tincanban `durableMesh` and dial routes | `catalog.rs` ranks signed routes and tracks ACKs per durable device. |
+| Peer discovery and journal delivery | `catalog.rs` ranks signed routes and tracks ACKs per durable device. |
 | Tincanban `rusty` and `blind` | `mirror.rs` owns the durable outbox, dependency-aware cursor, and blob progress. |
 | Workspace catalog, recovery, and departure | `WorkspaceEngine` emits recovery work and retains the signed final snapshot through delivery. |
 | History archive receive and compact baseline activation | `archive.rs` verifies lineage through MetaMesh core before activation. |

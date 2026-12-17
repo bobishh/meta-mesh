@@ -26,8 +26,6 @@ The policy crate has no Iroh or WebRTC dependency. Import admission and authenti
 session verification from the policy entry point. The transport entry point shares
 one in-flight initialization across callers and allows a retry after failure.
 Synchronous initialization rejects while asynchronous initialization is pending.
-Existing direct-path consumers can still find the original `wasm/meta_mesh.js` files.
-Use package entry points for new clients.
 
 The Rust `meta-mesh-policy` crate builds the shared browser bindings. An application
 can link these bindings with its own content policy in one WASM module. The

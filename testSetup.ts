@@ -6,11 +6,9 @@ import {
   WasmAutomergeDeviceSyncFlow,
   WasmMeshBatchDeliveryFlow,
   WasmDeviceRouteCatalog,
-  WasmMeshRuntimeState,
-  WasmGossipLifecycleState,
+  WasmRelayDialPolicy,
   WasmMeshLifecycleState,
-  WasmMeshSessionLifecycle,
-  WasmMeshHandshakeFlow,
+
   WasmStateCore,
 } from "@meta-uber/mesh-transport/wasm"
 
@@ -29,9 +27,6 @@ installMeshRustRuntime({
     WasmAutomergeDeviceSyncFlow.encodeResponse(batchId, ack, frame),
   createBatchDeliveryFlow: (targetDeviceId, routeInstanceIds, fallbackDelayMs, retryDelaysMs) =>
     new WasmMeshBatchDeliveryFlow(targetDeviceId, routeInstanceIds, fallbackDelayMs, retryDelaysMs),
-  createMeshRuntimeState: () => new WasmMeshRuntimeState(),
-  createGossipLifecycleState: topicPrefix => new WasmGossipLifecycleState(topicPrefix),
+  createRelayDialPolicy: () => new WasmRelayDialPolicy(),
   createMeshLifecycleState: () => new WasmMeshLifecycleState(),
-  createMeshSessionLifecycleState: stableAfterMs => new WasmMeshSessionLifecycle(stableAfterMs),
-  createMeshHandshakeFlow: direction => new WasmMeshHandshakeFlow(direction),
 })

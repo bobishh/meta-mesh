@@ -11,7 +11,7 @@ export { BLOB_CHUNK_BYTES, isValidBlobId, validateBlobDescriptor, createBlobDesc
   computeBlobChunkPlan, type BlobDescriptor } from "./descriptor"
 export type { BlobReader, BlobStorage } from "./reader"
 export { OpfsBlobCache, OpfsBlobStore } from "./opfsCache"
-export { RustyBlobReader, RustyBlobStore, type RustyBlobObjects } from "./rustyReader"
+export { RustyBlobReader, RustyBlobStore, RustyBlobUnavailableError, type RustyBlobObjects } from "./rustyReader"
 export { deriveRustyBlobChunk, deriveBaoObjectId, encryptBlobChunk, decryptBlobChunk } from "./rustyChunk"
 export * from "./rangeTransfer"
 

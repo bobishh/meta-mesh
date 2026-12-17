@@ -23,11 +23,10 @@ describe("WASM package boundary", () => {
     expect("BrowserNode" in transportModule).toBe(true)
     expect("WasmStateCore" in policyModule).toBe(true)
     expect("WasmStateCore" in transportModule).toBe(false)
-    expect("WasmMeshAuthenticatedSessions" in transportModule).toBe(false)
     const codec = new policyModule.WasmPairingCodec()
-    const frame = codec.encode("mesh-handshake-request", "shared-secret", new Uint8Array([1, 2, 3]))
-    expect(codec.inspect(frame)).toMatchObject({ type: "mesh-handshake-request", secret: "shared-secret" })
-    expect([...codec.decode(frame, "mesh-handshake-request", "shared-secret")]).toEqual([1, 2, 3])
+    const frame = codec.encode("workspace-join-request", "shared-secret", new Uint8Array([1, 2, 3]))
+    expect(codec.inspect(frame)).toMatchObject({ type: "workspace-join-request", secret: "shared-secret" })
+    expect([...codec.decode(frame, "workspace-join-request", "shared-secret")]).toEqual([1, 2, 3])
 
     const transportCodec = new transportModule.WasmPairingCodec()
     const completion = new TextEncoder().encode(JSON.stringify({
@@ -47,7 +46,6 @@ describe("WASM package boundary", () => {
     expect(profile.maxFrameBytes("sync-request")).toBe(16 * 1024 * 1024)
     expect(profile.maxPayloadBytes("mesh-control-sync")).toBe(256 * 1024)
     expect(profile.maxPayloadBytes("mesh-automerge-sync")).toBe(512 * 1024)
-    expect(profile.maxFrameBytes("mesh-proof-page-v1")).toBe(256 * 1024)
     expect(profile.maxLogicalTransferBytes()).toBe(24 * 1024 * 1024)
     expect(profile.maxTransferPages()).toBe(256)
     expect(typeof profile.maxTransferDeadlineMs()).toBe("number")
@@ -87,16 +85,6 @@ describe("WASM package boundary", () => {
     beyondControl.set(exactControl)
     expect(() => codec.inspect(beyondControl)).toThrow()
     expect(() => codec.encode("mesh-control-sync", "secret", new Uint8Array(controlPayloadLimit + 1))).toThrow()
-
-    const proofWireLimit = profile.maxFrameBytes("mesh-proof-page-v1")
-    const proofHeader = encoder.encode('{"type":"mesh-proof-page-v1","version":"0.0.1","secret":"secret"}\n')
-    const exactProof = new Uint8Array(proofWireLimit)
-    exactProof.set(proofHeader)
-    expect(codec.inspect(exactProof.subarray(0, exactProof.length - 1))).toMatchObject({ type: "mesh-proof-page-v1" })
-    expect(codec.inspect(exactProof)).toMatchObject({ type: "mesh-proof-page-v1" })
-    const beyondProof = new Uint8Array(proofWireLimit + 1)
-    beyondProof.set(exactProof)
-    expect(() => codec.inspect(beyondProof)).toThrow()
 
     const memoryBeforeOversize = policyExports.memory.buffer.byteLength
     expect(() => codec.inspect(new Uint8Array(frameLimit + 1))).toThrow()

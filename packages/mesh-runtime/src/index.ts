@@ -1,8 +1,6 @@
-import { meshRustRuntime, type RustLiveWorkspaceSession, type RustMeshRuntimeState, type RustMeshScopeRuntime } from "@meta-uber/mesh-replication/runtime"
+import { meshRustRuntime, type RustRelayDialPolicy } from "@meta-uber/mesh-replication/runtime"
 import type { DialNode, MeshConnection } from "@meta-uber/mesh-transport"
 
-export { BrowserMeshGossip, type BrowserGossipHost, type BrowserGossipSession } from "./browserGossip"
-export { BrowserMeshSessions, type BrowserMeshSession, type BrowserMeshSessionEntry, type BrowserMeshSessionHost } from "./browserSessions"
 export { BrowserWorkspaceJoinHost, BrowserWorkspaceJoinGuest, BrowserWorkspaceJoinHandoffGuest,
   BrowserWorkspaceJoinHandoffHost, WorkspaceJoinHandoffRollbackError, WorkspaceJoinRejectedError,
   type WorkspaceJoinConnection, type WorkspaceJoinHandoffMachine, type WorkspaceJoinHandoffOutcome,
@@ -59,62 +57,14 @@ export function connectBrowserOwnerReconnect(...args: Parameters<BrowserOwnerRec
 export function createBrowserIdentityPeerRuntime(...args: Parameters<BrowserIdentityReconnectApi["createBrowserIdentityPeerRuntime"]>) {
   return import("./browserIdentityReconnect").then(module => module.createBrowserIdentityPeerRuntime(...args))
 }
-export { MeshHandshakeCodec, type MeshHandshakeFeatures, type MeshHandshakePayload } from "./handshake"
-export { BrowserMeshHandshake, BrowserMeshOutgoingHandshake, type BrowserMeshHandshakeConnection, type BrowserMeshHandshakeHost, type BrowserMeshHandshakePeer, type BrowserMeshHandshakeStream, type BrowserMeshOutgoingConnection, type BrowserMeshOutgoingHandshakeHost } from "./browserHandshake"
-export { BrowserMeshDialScheduler, type BrowserDialPeer, type BrowserMeshDialHost } from "./browserDial"
 export { MeshDialCancelled, MeshNodeRestart, isMeshDialNetworkFailure } from "./errors"
-
-export type { RustMeshRuntimeState as MeshRuntimeState }
-export type { RustLiveSessionAction, RustLiveWorkspaceSession, RustMeshScopeFrameEffect, RustMeshScopeRuntime } from "@meta-uber/mesh-replication/runtime"
-
-export function createLiveWorkspaceSession(workspaceId: string, secret: string): RustLiveWorkspaceSession {
-  return meshRustRuntime().createLiveWorkspaceSession(workspaceId, secret)
-}
-
-export function createMeshScopeRuntime(workspaceId: string, secret: string): RustMeshScopeRuntime {
-  return meshRustRuntime().createMeshScopeRuntime(workspaceId, secret)
-}
-
-/** Creates the shared Rust/WASM mesh runtime state machine. */
-export function createMeshRuntime(): RustMeshRuntimeState {
-  return meshRustRuntime().createMeshRuntimeState()
-}
-
-export function* controlFrames(workspaceId: string, bytes: Uint8Array): Generator<Uint8Array> {
-  const runtime = createMeshRuntime()
-  try {
-    for (const frame of runtime.controlFrames(workspaceId, bytes)) yield Uint8Array.from(frame)
-  } finally {
-    runtime.free?.()
-  }
-}
-
-export class ControlFrameReceiver {
-  private readonly runtime = createMeshRuntime()
-
-  constructor(private readonly workspaceId: string) {}
-
-  receive(bytes: Uint8Array): Uint8Array | undefined {
-    return this.runtime.receiveControlFrame(this.workspaceId, bytes)
-  }
-
-  free() {
-    this.runtime.free?.()
-  }
-}
 
 /**
  * Executes host I/O from a plan owned by the Rust runtime. The fallback timer,
  * relay cooldown and success/failure state never live in product TypeScript.
  */
 export class MeshReconnectPolicy {
-  private readonly runtime: RustMeshRuntimeState
-  private readonly ownsRuntime: boolean
-
-  constructor(runtime?: RustMeshRuntimeState) {
-    this.runtime = runtime ?? createMeshRuntime()
-    this.ownsRuntime = !runtime
-  }
+  private readonly runtime: RustRelayDialPolicy = meshRustRuntime().createRelayDialPolicy()
 
   recordFailure(peerKey: string, networkFailure: boolean, now = Date.now()): void {
     if (networkFailure) this.runtime.recordNetworkFailure(peerKey, now)
@@ -158,8 +108,7 @@ export class MeshReconnectPolicy {
     return winner.connection
   }
 
-  free(): void { if (this.ownsRuntime) this.runtime.free?.() }
+  free(): void { this.runtime.free?.() }
 }
 
 export { BrowserMeshLifecycle, type BrowserMeshLifecycleHost } from "./browserLifecycle"
-export { BrowserMeshScopeSync, type MeshScopeExecutor, type MeshScopeHost, type MeshScopeStream } from "./browserScopeSync"

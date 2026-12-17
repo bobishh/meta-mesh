@@ -14,8 +14,6 @@ pub mod invitation;
 pub mod pairing;
 #[path = "../../meta-mesh/src/runtime.rs"]
 pub mod runtime;
-#[path = "../../meta-mesh/src/session_lifecycle.rs"]
-pub mod session_lifecycle;
 #[cfg(target_family = "wasm")]
 #[path = "../../meta-mesh/src/state.rs"]
 pub mod state;
@@ -31,16 +29,9 @@ pub use pairing::{
     WasmIngressBudgetProfile, WasmPairingCodec, WasmWorkspaceJoinHandoff,
     WasmWorkspaceJoinHandshake,
 };
-pub use runtime::{
-    WasmGossipLifecycleState, WasmLiveWorkspaceSession, WasmMeshBatchDeliveryFlow,
-    WasmMeshHandshakeFlow, WasmMeshLifecycleState, WasmMeshRuntimeState, WasmMeshScopeRuntime,
-};
-pub use session_lifecycle::WasmMeshSessionLifecycle;
+pub use runtime::{WasmMeshBatchDeliveryFlow, WasmMeshLifecycleState, WasmRelayDialPolicy};
 #[cfg(target_family = "wasm")]
-pub use state::{
-    WasmDeviceRouteCatalog, WasmMeshAuthenticatedSessions, WasmStateCore,
-    WasmVerifiedReceivedHistoryBaseline,
-};
+pub use state::{WasmDeviceRouteCatalog, WasmStateCore, WasmVerifiedReceivedHistoryBaseline};
 
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn mesh_version() -> String {

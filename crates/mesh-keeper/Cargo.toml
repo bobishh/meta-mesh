@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 workspace = "../meta-mesh-native"
 
+[features]
+cli = ["tokio/signal"]
+
 [dependencies]
 meta-mesh-workspace = { path = "../meta-mesh-workspace" }
 meta-mesh-core = { path = "../meta-mesh-core" }

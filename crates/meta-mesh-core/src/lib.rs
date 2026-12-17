@@ -16,7 +16,6 @@ pub mod coownership;
 pub mod credential_access;
 pub mod delivery_flow;
 pub mod dial_schedule;
-pub mod gossip_lifecycle;
 pub mod gossip_payload;
 pub mod handshake;
 pub mod handshake_flow;
@@ -46,14 +45,12 @@ pub mod replication;
 pub mod resource_access;
 pub mod runtime;
 pub mod scope_authority;
-pub mod scope_runtime;
 pub mod service_login;
 pub mod session_admission;
 pub mod session_lifecycle;
 pub mod state;
 pub mod succession_merge;
 pub mod transfer_selection;
-pub mod workspace_set;
 pub mod write_evidence;
 
 pub use access::{
@@ -74,9 +71,7 @@ pub use authority::{
     verify_workspace_succession_vote,
 };
 pub use authority_command::{AuthorityAction, AuthorityCommandInput, plan_authority_command};
-pub use authority_command::{
-    AuthorityImportAction, CatalogMergeAction, plan_authority_import, plan_catalog_merge,
-};
+pub use authority_command::{AuthorityImportAction, plan_invitation_authority_import};
 pub use authority_flow::{
     OwnershipAuthorityFlowInput, OwnershipAuthorityFlowPlan, plan_ownership_authority_flow,
 };
@@ -117,16 +112,9 @@ pub use credential_access::{
 };
 pub use delivery_flow::{BatchDeliveryAction, BatchDeliveryUpdate, MeshBatchDeliveryFlow};
 pub use dial_schedule::{DialRouteInput, DialScheduleInput, DialSchedulePlan, plan_dial_schedule};
-pub use gossip_lifecycle::{
-    DEFAULT_GOSSIP_TOPIC_PREFIX, GossipBroadcastPlan, GossipDeliveryAction,
-    GossipLifecycleNeighborChange, GossipLifecycleState, GossipNeighborPlan, GossipRebuildAction,
-    GossipRebuildInput, GossipRebuildPlan, GossipReceiveAction,
-};
 pub use gossip_payload::{encode_workspace_update, is_workspace_update};
 pub use handshake::{
-    MeshHandshake, MeshHandshakeBundleCandidate, decode_mesh_handshake, encode_mesh_handshake,
-    inspect_mesh_handshake, plan_mesh_handshake_authority_import, select_mesh_handshake_bundle,
-    should_advertise_owner_workspace_ids, validate_mesh_handshake,
+    MeshHandshake, MeshHandshakeBundleCandidate, select_mesh_handshake_bundle, validate_mesh_handshake,
 };
 pub use handshake_flow::{HandshakeStep, MeshHandshakeFlow};
 pub use identity::{
@@ -205,7 +193,6 @@ pub use runtime::{
     SessionAdmission, SessionCandidate, SessionDirection, SessionKey, control_frames,
     preferred_session_direction, validate_mesh_capabilities,
 };
-pub use runtime::{MeshHandshakeFeatures, mesh_handshake_features};
 pub use scope_authority::{
     ScopeAuthority, ScopeAuthoritySnapshot, ScopeCapability, ScopeCapabilityGrant,
     ScopeCapabilityGrantPayload, ScopeCapabilityRevocation, ScopeCapabilityRevocationPayload,
@@ -220,7 +207,6 @@ pub use scope_authority::{
     verify_scope_capability_grant, verify_scope_capability_revocation,
     verify_scope_control_transfer, verify_scope_genesis,
 };
-pub use scope_runtime::{MeshScopeDocumentCompletion, MeshScopeFrameEffect, MeshScopeRuntime};
 pub use session_admission::{MeshAuthenticatedSessions, MeshPeerAdmission, admit_mesh_peer};
 pub use session_lifecycle::{
     DEFAULT_SESSION_STABLE_AFTER_MS, MeshSessionLifecycleState, SessionCallbackEvent,
@@ -242,7 +228,6 @@ pub use transfer_selection::{
     select_ownership_transfer,
 };
 pub use web_time::Instant as MeshInstant;
-pub use workspace_set::{WorkspaceSetEntry, decode_workspace_set, encode_workspace_set};
 mod authority_merge;
 pub use authority_merge::{
     AuthorityMergeInput, AuthorityMergePlan, AuthorityMergeRecords, SignedDeparture,

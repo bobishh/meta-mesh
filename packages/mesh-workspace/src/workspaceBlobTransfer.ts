@@ -12,7 +12,6 @@ export type WorkspaceBlobProofPolicy = {
 export type WorkspacePeerBlobAccess = {
   proofs: WorkspaceBlobProofPolicy
   connect?(endpoint: string): Promise<MeshConnection>
-  resolve(blobId: string): Promise<BlobDescriptor | undefined>
   signing(descriptor: BlobDescriptor): Promise<BlobRequestSigner>
 }
 

@@ -1788,14 +1788,14 @@ mod tests {
                 .unwrap();
 
             let kind_probe = inbox.receive().await.unwrap();
-            assert_eq!(kind_probe.payload(), b"oversized-proof-frame");
-            let proof_wire_limit = pairing_frame_budget("mesh-proof-page-v1")
+            assert_eq!(kind_probe.payload(), b"oversized-control-frame");
+            let control_payload_limit = pairing_frame_budget("mesh-control-sync")
                 .unwrap()
-                .max_wire_bytes;
-            let mut oversized_proof =
-                PairingCodec::encode("mesh-proof-page-v1", "secret", &[]).unwrap();
-            oversized_proof.resize(proof_wire_limit + 1, 0);
-            kind_probe.respond(oversized_proof).unwrap();
+                .max_payload_bytes;
+            let mut oversized_control =
+                PairingCodec::encode("mesh-control-sync", "secret", &[]).unwrap();
+            oversized_control.resize(oversized_control.len() + control_payload_limit + 1, 0);
+            kind_probe.respond(oversized_control).unwrap();
 
             let healthy = inbox.receive().await.unwrap();
             assert_eq!(healthy.payload(), b"healthy-peer");
@@ -1814,7 +1814,7 @@ mod tests {
                 .contains("Pairing header exceeds ingress limit")
         );
         let kind_error = first_session
-            .exchange_pairing(b"oversized-proof-frame", Duration::from_secs(5))
+            .exchange_pairing(b"oversized-control-frame", Duration::from_secs(5))
             .await
             .unwrap_err();
         assert!(

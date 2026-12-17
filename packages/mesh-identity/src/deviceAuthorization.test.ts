@@ -9,7 +9,7 @@ import { createIdentityProfileOperation, createIdentityRustyServicePinOperation,
 
 const applicationOrigin = "https://boards.example"
 const challenge = "a".repeat(64)
-const expiresAt = Date.now() + 90_000
+const requestExpiry = () => Date.now() + 90_000
 
 describe("application device enrollment", () => {
   it("Given a new app device that requests catalog discovery, when Identity approves it, then sign the opt-in and bounded catalog list", async () => {
@@ -79,7 +79,7 @@ describe("application device enrollment", () => {
   it("Given an Identity profile with a photo, when approving browser sign-in, then bind the complete profile and reject a substituted snapshot", async () => {
     const owner = (await createRecoverableIdentity("better", "Profile owner")).profile
     const app = (await createRecoverableIdentity("better", "App")).profile
-    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt })
+    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt: requestExpiry() })
     const initial = emptyIdentityProfileState(owner.identity.personId)
     const name = await createIdentityProfileOperation(owner, initial, "name", "Profile owner")
     const named = await readIdentityProfileState({ ...initial, operations: [name] }, owner.identity)
@@ -98,7 +98,7 @@ describe("application device enrollment", () => {
   it("Given a confirmed profile without a name, when its outer label is substituted, then reject the unsigned label", async () => {
     const owner = (await createRecoverableIdentity("better", "Local label")).profile
     const app = (await createRecoverableIdentity("better", "App")).profile
-    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt })
+    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt: requestExpiry() })
     const approval = await createDeviceAuthorizationApproval(owner, request, { applicationOrigin, challenge,
       certificates: [owner.certificate], profileState: emptyIdentityProfileState(owner.identity.personId),
       revocations: [], includeProfileState: true })
@@ -113,7 +113,7 @@ describe("application device enrollment", () => {
     const client = (await createRecoverableIdentity("better", "Client")).profile
     const pin = { origin: "https://rusty.example", serviceId: await publicKeyId(client.device.publicKey),
       servicePublicKey: client.device.publicKey }
-    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt,
+    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt: requestExpiry(),
       personId: identity.identity.personId, rustyServicePins: [pin] })
     expect(request.payload).toMatchObject({ version: 2, rustyServicePins: [pin] })
     const initial = emptyIdentityProfileState(identity.identity.personId)
@@ -160,7 +160,7 @@ describe("application device enrollment", () => {
     const client = (await createRecoverableIdentity("better", "Client")).profile
     const pin = { origin: "https://rusty.example", serviceId: await publicKeyId(client.device.publicKey),
       servicePublicKey: client.device.publicKey }
-    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt,
+    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt: requestExpiry(),
       personId: identity.identity.personId, rustyServicePins: [pin] })
     await expect(createDeviceAuthorizationApproval(identity, request, { applicationOrigin, challenge,
       certificates: [identity.certificate], profileState: emptyIdentityProfileState(identity.identity.personId),
@@ -170,7 +170,7 @@ describe("application device enrollment", () => {
   it("Given an application-owned device key, when Identity approves, then certify that key without transferring private keys", async () => {
     const identity = (await createRecoverableIdentity("better", "Owner")).profile
     const client = (await createRecoverableIdentity("better", "Temporary client")).profile
-    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt })
+    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt: requestExpiry() })
     const certificate = await issueDeviceAuthorization(identity, request, { applicationOrigin, challenge })
     expect(certificate.payload).toMatchObject({ personId: identity.identity.personId,
       deviceId: client.device.deviceId, devicePublicKey: client.device.publicKey, canEnrollDevices: false })
@@ -185,7 +185,7 @@ describe("application device enrollment", () => {
     const manager = recovered.profile
     const remainingManager = await openIdentityRecoveryEnvelope(recovered.recoveryEnvelope, recovered.recoveryKey, "Owner")
     const client = (await createRecoverableIdentity("better", "Client")).profile
-    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt })
+    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt: requestExpiry() })
     const appCertificate = await issueDeviceAuthorization(manager, request, { applicationOrigin, challenge,
       certificates: [manager.certificate, remainingManager.certificate] })
     expect(appCertificate.payload.issuerCertificateHash).toBe(await certificateHash(manager.certificate))
@@ -222,7 +222,7 @@ describe("application device enrollment", () => {
       deviceId: app.device.deviceId, devicePublicKey: app.device.publicKey,
       issuerCertificateHash: null, canEnrollDevices: false,
     }, owner.identity.personId)
-    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt,
+    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt: requestExpiry(),
       personId: owner.identity.personId })
     const profileState = emptyIdentityProfileState(owner.identity.personId)
     const approval = await createDeviceAuthorizationApproval(owner, request, {
@@ -289,7 +289,7 @@ describe("application device enrollment", () => {
   it("Given a substituted device key or another application challenge, when approved, then refuse enrollment", async () => {
     const identity = (await createRecoverableIdentity("better", "Owner")).profile
     const client = (await createRecoverableIdentity("better", "Client")).profile
-    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt })
+    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt: requestExpiry() })
     await expect(issueDeviceAuthorization(identity, { ...request,
       payload: { ...request.payload, devicePublicKey: identity.device.publicKey } }, { applicationOrigin, challenge }))
       .rejects.toThrow()
@@ -302,11 +302,11 @@ describe("application device enrollment", () => {
   it("Given an expired, selected-other-person, or replaced profile, when approved, then refuse enrollment", async () => {
     const identity = (await createRecoverableIdentity("better", "Owner")).profile
     const client = (await createRecoverableIdentity("better", "Client")).profile
-    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt,
+    const request = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt: requestExpiry(),
       personId: client.identity.personId })
     await expect(issueDeviceAuthorization(identity, request, { applicationOrigin, challenge })).rejects.toThrow(/person/iu)
-    const current = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt })
-    await expect(issueDeviceAuthorization(identity, current, { applicationOrigin, challenge, now: () => expiresAt }))
+    const current = await createDeviceAuthorizationRequest(client, { applicationOrigin, challenge, expiresAt: requestExpiry() })
+    await expect(issueDeviceAuthorization(identity, current, { applicationOrigin, challenge, now: () => current.payload.expiresAt }))
       .rejects.toThrow(/expired/iu)
     await expect(issueDeviceAuthorization(identity, current, { applicationOrigin, challenge,
       ensureCurrent: () => { throw new Error("Identity changed") } })).rejects.toThrow(/changed/iu)
@@ -324,7 +324,7 @@ describe("delegated app device authorization", () => {
     const delegatedProfile = { ...delegated, identity: root.identity, certificate: delegatedCertificate,
       privateKeys: { devicePrivateKey: delegated.privateKeys.devicePrivateKey } }
     const chain = [root.certificate, delegatedCertificate]
-    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt,
+    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt: requestExpiry(),
       personId: root.identity.personId })
     const leaf = await issueDeviceAuthorization(delegatedProfile, request, {
       applicationOrigin, challenge, certificates: chain,
@@ -339,11 +339,11 @@ describe("delegated app device authorization", () => {
     const root = (await createRecoverableIdentity("better", "Root")).profile
     const app = (await createRecoverableIdentity("better", "App device")).profile
     const next = (await createRecoverableIdentity("better", "Next device")).profile
-    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt })
+    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt: requestExpiry() })
     const leaf = await issueDeviceAuthorization(root, request, { applicationOrigin, challenge })
     const appProfile = { ...app, identity: root.identity, certificate: leaf,
       privateKeys: { devicePrivateKey: app.privateKeys.devicePrivateKey } }
-    const nextRequest = await createDeviceAuthorizationRequest(next, { applicationOrigin, challenge, expiresAt })
+    const nextRequest = await createDeviceAuthorizationRequest(next, { applicationOrigin, challenge, expiresAt: requestExpiry() })
     await expect(issueDeviceAuthorization(appProfile, nextRequest, {
       applicationOrigin, challenge, certificates: [root.certificate, leaf],
     })).rejects.toThrow(/authorize|enroll|permission/iu)
@@ -354,7 +354,7 @@ describe("signed app device authorization roundtrip", () => {
   it("Given a fresh app request, when Identity approves it, then only the exact request and non-enrolling app key return", async () => {
     const identity = (await createRecoverableIdentity("better", "Owner")).profile
     const app = (await createRecoverableIdentity("better", "App device")).profile
-    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt,
+    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt: requestExpiry(),
       personId: identity.identity.personId })
     const approval = await createDeviceAuthorizationApproval(identity, request, {
       applicationOrigin, challenge, now: () => Date.now(),
@@ -372,7 +372,7 @@ describe("signed app device authorization roundtrip", () => {
   it("Given a complete Identity profile, when approving an app device, then bind a verified portable authority view to the signed approval", async () => {
     const identity = (await createRecoverableIdentity("better", "Owner")).profile
     const app = (await createRecoverableIdentity("better", "App device")).profile
-    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt,
+    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt: requestExpiry(),
       personId: identity.identity.personId })
     const profileState = { version: 1 as const, personId: identity.identity.personId, operations: [], legacy: [] }
     const approval = await createDeviceAuthorizationApproval(identity, request, {
@@ -401,7 +401,7 @@ describe("signed app device authorization roundtrip", () => {
     const delegatedProfile = { ...delegated, identity: root.identity, certificate: delegatedCertificate,
       privateKeys: { devicePrivateKey: delegated.privateKeys.devicePrivateKey } }
     const chain = [root.certificate, delegatedCertificate]
-    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt,
+    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt: requestExpiry(),
       personId: root.identity.personId })
     const previousCertificate = await issueDeviceAuthorization(root, request, { applicationOrigin, challenge })
     const approval = await createDeviceAuthorizationApproval(delegatedProfile, request, {
@@ -419,7 +419,7 @@ describe("signed app device authorization roundtrip", () => {
   it("Given an approval certificate omitted from its chain, when verifying, then reject the incomplete proof", async () => {
     const identity = (await createRecoverableIdentity("better", "Owner")).profile
     const app = (await createRecoverableIdentity("better", "App device")).profile
-    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt,
+    const request = await createDeviceAuthorizationRequest(app, { applicationOrigin, challenge, expiresAt: requestExpiry(),
       personId: identity.identity.personId })
     const approval = await createDeviceAuthorizationApproval(identity, request, { applicationOrigin, challenge })
 

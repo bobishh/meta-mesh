@@ -88,6 +88,7 @@ pub fn plan_invitation_credential(input: InvitationCredentialInput) -> Result<Va
         .ok_or("Invalid mesh invitation")?;
     let owner_person_id = field(envelope, "ownerPersonId")?;
     let owner_public_key = field(envelope, "ownerPublicKey")?;
+    let mut genesis_owner = None;
     for previous in [&input.previous_credential, &input.previous_authority]
         .into_iter()
         .flatten()
@@ -96,6 +97,15 @@ pub fn plan_invitation_credential(input: InvitationCredentialInput) -> Result<Va
             || previous.get("ownerPublicKey").and_then(Value::as_str) != Some(owner_public_key)
         {
             return Err("Workspace authority conflict: this device and the invitation name different owners. Existing permissions were preserved.".into());
+        }
+        // A route invitation cannot redefine the creator recovered from signed authority.
+        if let Some(creator) = previous.get("genesisOwnerPersonId") {
+            if genesis_owner
+                .replace(creator)
+                .is_some_and(|id| id != creator)
+            {
+                return Err("Conflicting workspace genesis owners".into());
+            }
         }
     }
     let owner_certificates: Vec<DeviceCertificate> = serde_json::from_value(
@@ -203,6 +213,9 @@ pub fn plan_invitation_credential(input: InvitationCredentialInput) -> Result<Va
     let mut credential = Map::new();
     credential.insert("version".into(), json!(1));
     credential.insert("workspaceId".into(), json!(input.workspace_id));
+    if let Some(creator) = genesis_owner {
+        credential.insert("genesisOwnerPersonId".into(), creator.clone());
+    }
     credential.insert("ownerPersonId".into(), json!(owner_person_id));
     credential.insert("ownerPublicKey".into(), json!(owner_public_key));
     credential.insert("ownerCertificates".into(), json!(owner_certificates));

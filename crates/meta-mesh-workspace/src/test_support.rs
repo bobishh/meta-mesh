@@ -14,6 +14,11 @@ use serde_json::{Value, json};
 
 use crate::{AppAuthority, MirrorScope, Participant, WorkspaceConfig};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ADMISSION_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Default)]
 pub struct TextAuthority<const KIND: u8>;
 
@@ -69,6 +74,8 @@ impl<const KIND: u8> AppAuthority for TextAuthority<KIND> {
     }
 
     fn admission_content(&mut self) -> &mut dyn AdmissionContent {
+        #[cfg(test)]
+        ADMISSION_CALLS.with(|calls| calls.set(calls.get() + 1));
         self
     }
 
@@ -156,9 +163,12 @@ pub fn workspace_config(participant: &Participant, device: &str, mirror: bool) -
         local_device: device.into(),
         local_person: participant.identity.person_id.clone(),
         local_access_epoch: 1,
+        local_grant: None,
         mirror: mirror.then(|| MirrorScope {
             scope_id: "rusty".into(),
             key_epoch: 1,
+            service_public_key: public_key_from_seed(&[63; 32]).unwrap(),
+            policy_revision: 1,
             key: [17; 32],
             history: Default::default(),
         }),
@@ -215,7 +225,7 @@ pub fn handshake_at(
     );
     json!({ "workspaceId": WORKSPACE, "peer": { "advertisement": advertisement,
         "publicKey": participant.identity.public_key, "certificates": participant.identity.certificates, "grant": participant.grant },
-        "capabilities": ["iroh-gossip-v1", "automerge-sync-v1", "device-revocation-v1"] })
+        "capabilities": ["workspace-engine-v1", "device-revocation-v1"] })
 }
 
 pub fn archive_scope(owner: &Participant) -> ScopeAuthoritySnapshot {

@@ -1,36 +1,24 @@
-import { authorizeIdentityDataDevice, fromBase64Url, toBase64Url, verifyIdentityAuthorityView,
-  canonicalizeJson, sha256Base64Url, type IdentityAuthorityView, type LocalProfile, type VerifiedIdentityAuthorityView } from "@meta-uber/mesh-identity"
+import { authorizeIdentityDataDevice, verifyIdentityAuthorityView,
+  type IdentityAuthorityView, type LocalProfile, type VerifiedIdentityAuthorityView } from "@meta-uber/mesh-identity"
 import { createOwnerReconnectInvite, createPairingSecret, encodePairingFrame, decodePairingFrame, invitationUrl,
   type OwnerReconnectInvitation } from "@meta-uber/mesh-pairing"
 import { meshNetworkConnection, waitForRelayUrl, type IrohConnection, type IrohNode, type MeshConnection, type MeshStream } from "@meta-uber/mesh-transport"
 import {
-  assertOwnerReconnectSourceState, createOwnerReconnectApproval, createOwnerReconnectChallenge, createOwnerReconnectHello, createOwnerReconnectHistoryRequest,
-  createOwnerReconnectHistoryResponse, createOwnerReconnectOffer, createOwnerReconnectReceipt,
-  encodeOwnerReconnectMessage, ownerReconnectApprovalIntent, ownerReconnectAuthenticatedPeer, verifyOwnerReconnectHistoryRequest,
-  verifyOwnerReconnectHistoryResponse, verifyOwnerReconnectOffer, verifyOwnerReconnectReceipt,
-  type OwnerReconnectApproval, type OwnerReconnectChallenge, type OwnerReconnectHistoryOperation,
-  type OwnerReconnectHistoryAdmission, type OwnerReconnectHistoryReader, type OwnerReconnectHistoryRequest, type OwnerReconnectHistoryResponse,
-  type OwnerReconnectAuthenticatedPeer,
-  type OwnerReconnectOffer, type OwnerReconnectReceipt,
-  type OwnerReconnectSession, type OwnerReconnectSourceState, type VerifiedOwnerReconnectWorkspace,
+  BrowserWorkspaceRuntime, readWorkspacePeerOrPairing, createOwnerReconnectApproval, createOwnerReconnectChallenge,
+  createOwnerReconnectHello, createOwnerReconnectOffer, createOwnerReconnectReceipt, encodeOwnerReconnectMessage,
+  ownerReconnectApprovalIntent, ownerReconnectAuthenticatedPeer, verifyOwnerReconnectOffer, verifyOwnerReconnectReceipt,
+  type OwnerReconnectApproval, type OwnerReconnectAuthenticatedPeer, type OwnerReconnectChallenge,
+  type OwnerReconnectOffer, type OwnerReconnectReceipt, type OwnerReconnectSession, type OwnerReconnectSourceState,
+  type VerifiedOwnerReconnectWorkspace,
 } from "@meta-uber/mesh-workspace"
 import { initializeBrowserIdentityRuntime } from "./browserIdentityEnrollment"
 
 const frameType = "mesh-owner-reconnect-v1"
-const maxContentBytes = 256 * 1024 * 1024
 const maxWireFrameBytes = 16 * 1024 * 1024
-const chunkBytes = 4 * 1024 * 1024
-const maxBaselineBytes = 384 * 1024
-const maxDocumentPartBytes = 256 * 1024
-const maxPageBytes = 64 * 1024
-const maxPartBytes = 256 * 1024
 const encoder = new TextEncoder()
 const decoder = new TextDecoder("utf-8", { fatal: true })
 
 type Acceptor = { accept(): Promise<IrohConnection | undefined>; close(): Promise<void> }
-type WireHeader = { kind: "owner-reconnect-offer"; envelope: OwnerReconnectOffer["envelope"]; transferId: string; chunkCount: number; byteLength: number }
-type WireChunk = { kind: "owner-reconnect-content-chunk"; transferId: string; index: number; chunkCount: number; bytes: string }
-
 export type BrowserOwnerReconnectHost = {
   invitation: OwnerReconnectInvitation
   inviteUrl: string
@@ -38,14 +26,15 @@ export type BrowserOwnerReconnectHost = {
   close(): Promise<void>
 }
 
-export type StartBrowserOwnerReconnectHostOptions = {
+export type StartBrowserOwnerReconnectHostOptions<S> = {
   profile: LocalProfile
   authorityView: IdentityAuthorityView
   origin: string
   workspaceId: string
   /** Current owner identity from the already-known workspace credential; checked before reading board state. */
   expectedOwner: { personId: string; publicKey: string }
-  readSource(peer: OwnerReconnectAuthenticatedPeer): OwnerReconnectSourceState | Promise<OwnerReconnectSourceState>
+  readSource(peer: OwnerReconnectAuthenticatedPeer, endpoint: string): OwnerReconnectSourceState | Promise<OwnerReconnectSourceState>
+  openWorkspace(source: OwnerReconnectSourceState, signal: AbortSignal): Promise<BrowserWorkspaceRuntime<S>>
   ensureCurrent?(): void | Promise<void>
   relayUrls?: string[]
   signal?: AbortSignal
@@ -57,16 +46,16 @@ export type ConnectBrowserOwnerReconnectOptions = {
   authorityView: IdentityAuthorityView
   approve(request: { workspaceId: string; scopeId: string; ownerPersonId: string; sourcePersonId: string;
     sourceRole: "editor" | "visitor"; expiresAt: string }): boolean | Promise<boolean>
-  admitHistory: OwnerReconnectHistoryAdmission
-  commit(workspace: VerifiedOwnerReconnectWorkspace, history: OwnerReconnectHistoryReader): void | Promise<void>
-  knownWorkspaceAuthority?: unknown
+  commit(workspace: VerifiedOwnerReconnectWorkspace, transport: OwnerReconnectTransport): void | Promise<void>
   ensureCurrent?(): void | Promise<void>
   relayUrls?: string[]
   signal?: AbortSignal
 }
 
+export type OwnerReconnectTransport = { connection: MeshConnection; localEndpointId: string; signal: AbortSignal }
+
 /** Host one exact workspace for its verified current owner. Workspace data remains behind approval. */
-export async function startBrowserOwnerReconnectHost(options: StartBrowserOwnerReconnectHostOptions): Promise<BrowserOwnerReconnectHost> {
+export async function startBrowserOwnerReconnectHost<S>(options: StartBrowserOwnerReconnectHostOptions<S>): Promise<BrowserOwnerReconnectHost> {
   validateOrigin(options.origin)
   if (!options.workspaceId || !options.expectedOwner.personId || !options.expectedOwner.publicKey) {
     throw new Error("Owner reconnect requires one workspace and its current owner")
@@ -118,7 +107,9 @@ export async function connectBrowserOwnerReconnect(options: ConnectBrowserOwnerR
   if (!invitation || invitation.kind !== "owner-reconnect" || Date.parse(invitation.expiresAt) <= Date.now()) {
     throw new Error("Invalid or expired owner reconnect invitation")
   }
-  await ensureCurrent(options.ensureCurrent, options.signal)
+  const signal = sessionSignal(options.signal, invitation.expiresAt)
+  options = { ...options, signal }
+  await ensureCurrent(options.ensureCurrent, signal)
   const ownerView = await currentView(options.profile, options.authorityView)
   const transport = await initializeBrowserIdentityRuntime()
   const node = await transport.BrowserNode.start(randomBytes(32), options.relayUrls)
@@ -150,17 +141,12 @@ export async function connectBrowserOwnerReconnect(options: ConnectBrowserOwnerR
       profile: options.profile, authorityView: await currentView(options.profile, options.authorityView) })
     const approvalStream = await abortable(connection.openStream(), options.signal, () => raw?.close(), stream => stream.reset?.())
     await sendOnStream(approvalStream, invitation.secret, approval, options.signal)
-    const header = parseOfferHeader(await readOnStream(approvalStream, invitation.secret, options.signal))
-    const content = await receiveContent(connection, invitation.secret, header, transferLimits(transport), options.signal, () => raw?.close())
-    const offer: OwnerReconnectOffer = { envelope: header.envelope, content }
+    const offer = await readOnStream(approvalStream, invitation.secret, signal) as OwnerReconnectOffer
     const verified = await verifyOwnerReconnectOffer({ session, hello, challenge, approval, offer, profile: options.profile,
-      authorityView: await currentView(options.profile, options.authorityView), ownerEndpointId: node.endpointId,
-      knownWorkspaceAuthority: options.knownWorkspaceAuthority, admitHistory: options.admitHistory })
-    const history = createHistoryReader({ options, connection, invitation, session, hello, challenge, verified,
-      sourceAuthorityView: offer.envelope.payload.sourceAuthorityView })
-    await ensureCurrent(options.ensureCurrent, options.signal)
-    await options.commit(verified, history)
-    await ensureCurrent(options.ensureCurrent, options.signal)
+      authorityView: await currentView(options.profile, options.authorityView), ownerEndpointId: node.endpointId })
+    await ensureCurrent(options.ensureCurrent, signal)
+    await options.commit(verified, { connection, localEndpointId: node.endpointId, signal })
+    await ensureCurrent(options.ensureCurrent, signal)
     const receipt: OwnerReconnectReceipt = await createOwnerReconnectReceipt({ session, profile: options.profile,
       authorityView: await currentView(options.profile, options.authorityView), verified })
     const receiptStream = await abortable(connection.openStream(), options.signal, () => raw?.close(), stream => stream.reset?.())
@@ -174,8 +160,8 @@ export async function connectBrowserOwnerReconnect(options: ConnectBrowserOwnerR
   }
 }
 
-async function serveOwnerReconnectHost(input: {
-  options: StartBrowserOwnerReconnectHostOptions; node: IrohNode; acceptor: Acceptor; session: OwnerReconnectSession;
+async function serveOwnerReconnectHost<S>(input: {
+  options: StartBrowserOwnerReconnectHostOptions<S>; node: IrohNode; acceptor: Acceptor; session: OwnerReconnectSession;
   secret: string; setActive(raw?: IrohConnection): void; isClosed(): boolean
 }): Promise<void> {
   const signal = sessionSignal(input.options.signal, input.session.expiresAt)
@@ -205,7 +191,8 @@ async function serveOwnerReconnectHost(input: {
         }
         continue
       }
-      const source = await currentSource(options, peer)
+      await ensureCurrent(options.ensureCurrent, signal)
+      const source = await options.readSource(peer, input.node.endpointId)
       const challenge = await createOwnerReconnectChallenge({ session: input.session, hello: hello as never,
         profile: options.profile, authorityView: await currentView(options.profile, options.authorityView),
         source, sourceEndpointId: input.node.endpointId })
@@ -215,35 +202,26 @@ async function serveOwnerReconnectHost(input: {
       const approvalValue = await readOnStream(approvalStream, input.secret, signal)
       if (isDeclined(approvalValue, input.session)) throw new Error("Owner declined workspace reconnect")
       const approval = approvalValue as OwnerReconnectApproval
-      const offerSource = await currentSource(options, peer)
+      await ensureCurrent(options.ensureCurrent, signal)
+      const offerSource = await options.readSource(peer, input.node.endpointId)
       const offer = await createOwnerReconnectOffer({ session: input.session, hello: hello as never, challenge, approval,
         profile: options.profile, authorityView: await currentView(options.profile, options.authorityView),
         source: offerSource, sourceEndpointId: input.node.endpointId })
-      const contentBytes = encoder.encode(JSON.stringify(offer.content))
-      const limits = transferLimits(transport)
-      if (contentBytes.byteLength > limits.maxLogicalBytes) throw new Error("Owner reconnect workspace transfer exceeds its size bound")
-      const chunkCount = Math.ceil(contentBytes.byteLength / chunkBytes)
-      if (chunkCount > limits.maxPages) throw new Error("Owner reconnect workspace transfer page limit exceeded")
-      const transferId = crypto.randomUUID()
-      const header: WireHeader = { kind: "owner-reconnect-offer", envelope: offer.envelope,
-        transferId, chunkCount, byteLength: contentBytes.byteLength }
-      await sendOnStream(approvalStream, input.secret, header, signal)
-      await sendContent(connection, input.secret, transferId, contentBytes, chunkCount, signal, () => raw.close())
-
-      const offerDigest = await digestOffer(offer)
+      const replica = await options.openWorkspace(offerSource, signal)
+      await sendOnStream(approvalStream, input.secret, offer, signal)
       while (!input.isClosed()) {
-        const stream = await abortable(connection.acceptStream(), signal, () => raw.close(), value => value.reset?.())
-        const value = await readOnStream(stream, input.secret, signal)
-        if (isReceipt(value)) {
-          await verifyOwnerReconnectReceipt({ session: input.session, hello: hello as never, challenge, offer, receipt: value })
-          await sendOnStream(stream, input.secret, { kind: "owner-reconnect-receipt-accepted", offerDigest }, signal)
-          return
+        const request = await abortable(readWorkspacePeerOrPairing(connection), signal, () => raw.close())
+        await ensureCurrent(options.ensureCurrent, signal)
+        if (request.workspacePeer) {
+          await BrowserWorkspaceRuntime.receiveRoutedPeer(connection,
+            id => id === input.session.workspaceId ? replica : undefined, request)
+          continue
         }
-        const request = value as OwnerReconnectHistoryRequest
-        await verifyOwnerReconnectHistoryRequest({ request, session: input.session, hello: hello as never, challenge, offerDigest })
-        const response = await handleHistoryRequest({ request, source: await currentSource(options, peer), options,
-          profileAuthority: await currentView(options.profile, options.authorityView), session: input.session })
-        await sendOnStream(stream, input.secret, response, signal)
+        const value: unknown = JSON.parse(decoder.decode(decodePairingFrame(request.frame, frameType, input.secret)))
+        if (!isReceipt(value)) throw new Error("Expected the owner reconnect receipt")
+        await verifyOwnerReconnectReceipt({ session: input.session, hello: hello as never, challenge, offer, receipt: value })
+        await sendOnStream(request.stream, input.secret, { kind: "owner-reconnect-receipt-accepted", offerDigest: value.payload.offerDigest }, signal)
+        return
       }
       throw new Error("Owner reconnect host closed")
     } finally {
@@ -252,104 +230,6 @@ async function serveOwnerReconnectHost(input: {
     }
   }
   throw new Error("Owner reconnect host closed")
-}
-
-async function handleHistoryRequest(input: { request: OwnerReconnectHistoryRequest; source: OwnerReconnectSourceState;
-  options: StartBrowserOwnerReconnectHostOptions; profileAuthority: IdentityAuthorityView; session: OwnerReconnectSession }): Promise<OwnerReconnectHistoryResponse> {
-  await ensureCurrent(input.options.ensureCurrent, input.options.signal)
-  const op = input.request.payload.operation
-  let result: OwnerReconnectHistoryResponse["payload"]["result"]
-  try {
-    if (op.kind === "baseline") {
-      const value = await input.source.history.readBaseline(input.session.workspaceId, op.baselineId)
-      if (value !== undefined && encoder.encode(JSON.stringify(value)).byteLength > maxBaselineBytes) throw new Error("Peer history baseline descriptor exceeds its size bound")
-      result = { kind: "baseline", ...(value === undefined ? {} : { value }) }
-    } else if (op.kind === "document") {
-      if (!validId(op.baselineId) || !validId(op.documentDigest) || !Number.isSafeInteger(op.offset) || op.offset < 0 ||
-          !Number.isSafeInteger(op.length) || op.length < 1 || op.length > maxDocumentPartBytes) throw new Error("Invalid peer history document request")
-      const bytes = await input.source.history.readDocument(op)
-      if (!(bytes instanceof Uint8Array) || bytes.byteLength !== op.length) throw new Error("Peer history document part is unavailable")
-      result = { kind: "bytes", bytes: toBase64Url(bytes) }
-    } else {
-      if (!validId(op.baselineId) || !validId(op.objectId) || op.binding.workspaceId !== input.session.workspaceId ||
-          !validId(op.binding.indexId)) throw new Error("Invalid peer history object request")
-      const limit = op.binding.objectKind === "part" ? maxPartBytes : maxPageBytes
-      if (!Number.isSafeInteger(op.binding.historyEpoch) || op.binding.historyEpoch < 1 ||
-          !Number.isSafeInteger(op.binding.partIndex) || op.binding.partIndex < 0 ||
-          !Number.isSafeInteger(op.binding.partCount) || op.binding.partCount < 1 || op.binding.partIndex >= op.binding.partCount) {
-        throw new Error("Invalid peer history object binding")
-      }
-      const bytes = await input.source.history.readObject(op)
-      if (!(bytes instanceof Uint8Array) || bytes.byteLength > limit || await sha256Base64Url(bytes) !== op.objectId) {
-        throw new Error("Peer history object is unavailable or has the wrong content address")
-      }
-      result = { kind: "bytes", bytes: toBase64Url(bytes) }
-    }
-  } catch (error) {
-    result = { kind: "error", message: error instanceof Error ? error.message : "Peer history read failed" }
-  }
-  await ensureCurrent(input.options.ensureCurrent, input.options.signal)
-  return createOwnerReconnectHistoryResponse({ profile: input.options.profile, authorityView: input.profileAuthority,
-    session: input.session, request: input.request, result })
-}
-
-function createHistoryReader(input: { options: ConnectBrowserOwnerReconnectOptions; connection: MeshConnection;
-  invitation: OwnerReconnectInvitation; session: OwnerReconnectSession; hello: Awaited<ReturnType<typeof createOwnerReconnectHello>>;
-  challenge: OwnerReconnectChallenge; verified: VerifiedOwnerReconnectWorkspace; sourceAuthorityView: IdentityAuthorityView }): OwnerReconnectHistoryReader {
-  const call = async (operation: OwnerReconnectHistoryOperation) => {
-    await ensureCurrent(input.options.ensureCurrent, input.options.signal)
-    const request = await createOwnerReconnectHistoryRequest({ profile: input.options.profile,
-      authorityView: await currentView(input.options.profile, input.options.authorityView), session: input.session,
-      challenge: input.challenge, verified: input.verified, operation })
-    const stream = await input.connection.openStream()
-    await sendOnStream(stream, input.invitation.secret, request, input.options.signal)
-    const response = await readOnStream(stream, input.invitation.secret, input.options.signal) as OwnerReconnectHistoryResponse
-    const result = await verifyOwnerReconnectHistoryResponse({ response, request, session: input.session,
-      challenge: input.challenge, sourceAuthorityView: input.sourceAuthorityView })
-    await ensureCurrent(input.options.ensureCurrent, input.options.signal)
-    return result
-  }
-  return {
-    ensureCurrent: () => ensureCurrent(input.options.ensureCurrent, input.options.signal),
-    readBaseline: async (workspaceId, baselineId) => {
-      const result = await call({ kind: "baseline", workspaceId, ...(baselineId ? { baselineId } : {}) })
-      if (result.kind !== "baseline") throw new Error("Invalid peer history baseline response")
-      return result.value
-    },
-    readDocument: async (descriptor, workspaceId) => {
-      if (!Number.isSafeInteger(descriptor.documentLength) || descriptor.documentLength < 1 || descriptor.documentLength > 256 * 1024 * 1024 ||
-          !validId(descriptor.baselineId) || !validId(descriptor.documentDigest)) throw new Error("Peer history document descriptor exceeds its bounds")
-      const output = new Uint8Array(descriptor.documentLength)
-      for (let offset = 0; offset < descriptor.documentLength; offset += maxDocumentPartBytes) {
-        const length = Math.min(maxDocumentPartBytes, descriptor.documentLength - offset)
-        const result = await call({ kind: "document", workspaceId, baselineId: descriptor.baselineId,
-          documentDigest: descriptor.documentDigest, offset, length })
-        if (result.kind !== "bytes") throw new Error("Invalid peer history document response")
-        const part = fromBase64Url(result.bytes)
-        if (part.byteLength !== length) throw new Error("Peer history document part length mismatch")
-        output.set(part, offset)
-      }
-      return output
-    },
-    read: async (objectId, binding, baselineId) => {
-      if (!baselineId) throw new Error("Peer history object read requires its verified baseline")
-      const result = await call({ kind: "object", workspaceId: binding.workspaceId, baselineId, objectId, binding })
-      if (result.kind !== "bytes") throw new Error("Invalid peer history object response")
-      const bytes = fromBase64Url(result.bytes)
-      if (await sha256Base64Url(bytes) !== objectId) throw new Error("Peer history object content address mismatch")
-      return bytes
-    },
-  }
-}
-
-async function currentSource(options: StartBrowserOwnerReconnectHostOptions, peer: OwnerReconnectAuthenticatedPeer): Promise<OwnerReconnectSourceState> {
-  await ensureCurrent(options.ensureCurrent, options.signal)
-  const source = await options.readSource(peer)
-  if (source.workspace && typeof source.workspace === "object" &&
-      (source.workspace as { id?: unknown }).id !== options.workspaceId) throw new Error("Owner reconnect source returned another workspace")
-  await assertOwnerReconnectSourceState({ source, profile: options.profile,
-    authorityView: await currentView(options.profile, options.authorityView), workspaceId: options.workspaceId })
-  return source
 }
 
 function sessionFromInvitation(invite: OwnerReconnectInvitation): OwnerReconnectSession {
@@ -363,44 +243,6 @@ async function currentView(profile: LocalProfile, value: IdentityAuthorityView):
   if (view.personId !== profile.identity.personId || view.identityPublicKey !== profile.identity.publicKey ||
       !await authorizeIdentityDataDevice(view, profile.device.deviceId)) throw new Error("Owner reconnect Identity authority is not current")
   return view
-}
-
-async function sendContent(connection: MeshConnection, secret: string, transferId: string, bytes: Uint8Array, count: number,
-  signal?: AbortSignal, close?: () => void | Promise<void>) {
-  for (let index = 0; index < count; index += 1) {
-    const stream = await abortable(connection.openStream(), signal, close, value => value.reset?.())
-    const part = bytes.subarray(index * chunkBytes, Math.min(bytes.byteLength, (index + 1) * chunkBytes))
-    await sendOnStream(stream, secret, { kind: "owner-reconnect-content-chunk", transferId, index, chunkCount: count,
-      bytes: toBase64Url(part) }, signal)
-  }
-}
-
-async function receiveContent(connection: MeshConnection, secret: string, header: WireHeader, limits: TransferLimits,
-  signal?: AbortSignal, close?: () => void | Promise<void>) {
-  if (!Number.isSafeInteger(header.byteLength) || header.byteLength < 0 || header.byteLength > limits.maxLogicalBytes ||
-      !Number.isSafeInteger(header.chunkCount) || header.chunkCount < 0 || header.chunkCount !== Math.ceil(header.byteLength / chunkBytes) ||
-      header.chunkCount > limits.maxPages || header.chunkCount > Math.ceil(maxContentBytes / chunkBytes) ||
-      header.envelope.payload.kind !== "mesh-owner-reconnect-offer") throw new Error("Invalid owner reconnect content transfer")
-  const chunks: Uint8Array[] = []
-  let total = 0
-  for (let index = 0; index < header.chunkCount; index += 1) {
-    const stream = await abortable(connection.acceptStream(), signal, close, value => value.reset?.())
-    const raw = await readOnStream(stream, secret, signal)
-    const chunk = raw as WireChunk
-    if (chunk.kind !== "owner-reconnect-content-chunk" || chunk.transferId !== header.transferId ||
-        chunk.index !== index || chunk.chunkCount !== header.chunkCount) throw new Error("Owner reconnect content chunk order mismatch")
-    const bytes = fromBase64Url(chunk.bytes)
-    if (!bytes.byteLength || bytes.byteLength > chunkBytes || (index + 1 < header.chunkCount && bytes.byteLength !== chunkBytes)) {
-      throw new Error("Owner reconnect content chunk size invalid")
-    }
-    chunks.push(bytes)
-    total += bytes.byteLength
-  }
-  if (total !== header.byteLength) throw new Error("Owner reconnect content transfer length mismatch")
-  const bytes = new Uint8Array(total)
-  let offset = 0
-  for (const part of chunks) { bytes.set(part, offset); offset += part.byteLength }
-  return JSON.parse(decoder.decode(bytes)) as OwnerReconnectOffer["content"]
 }
 
 async function sendOneWay(connection: MeshConnection, secret: string, value: unknown, signal?: AbortSignal) {
@@ -422,13 +264,6 @@ async function readOnStream(stream: MeshStream, secret: string, signal?: AbortSi
   const bytes = decodePairingFrame(frame, frameType, secret)
   try { return JSON.parse(decoder.decode(bytes)) as unknown }
   catch { throw new Error("Invalid owner reconnect transport message") }
-}
-
-function parseOfferHeader(value: unknown): WireHeader {
-  if (!value || typeof value !== "object" || (value as WireHeader).kind !== "owner-reconnect-offer") throw new Error("Owner reconnect offer header missing")
-  const header = value as WireHeader
-  if (!header.transferId || !Number.isSafeInteger(header.byteLength) || !Number.isSafeInteger(header.chunkCount)) throw new Error("Invalid owner reconnect offer header")
-  return header
 }
 
 function parseReceiptAccepted(value: unknown): { offerDigest: string } {
@@ -462,19 +297,8 @@ function assertRemoteSourceEndpoint(challenge: OwnerReconnectChallenge, actual: 
   }
 }
 
-function validId(value: unknown): value is string { return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value) }
 function randomBytes(length: number) { return crypto.getRandomValues(new Uint8Array(length)) }
-async function digestOffer(value: OwnerReconnectOffer) { return sha256Base64Url(encoder.encode(canonicalizeJson(value))) }
-type TransferLimits = { maxLogicalBytes: number; maxPages: number }
-function transferLimits(transport: Awaited<ReturnType<typeof initializeBrowserIdentityRuntime>>): TransferLimits {
-  const profile = new transport.WasmIngressBudgetProfile()
-  const maxLogicalBytes = Math.min(maxContentBytes, profile.maxLogicalTransferBytes())
-  const maxPages = profile.maxTransferPages()
-  if (!Number.isSafeInteger(maxLogicalBytes) || maxLogicalBytes < 1 || !Number.isSafeInteger(maxPages) || maxPages < 1) {
-    throw new Error("Owner reconnect transfer budget is unavailable")
-  }
-  return { maxLogicalBytes, maxPages }
-}
+
 async function ensureCurrent(ensure: (() => void | Promise<void>) | undefined, signal: AbortSignal | undefined) {
   if (signal?.aborted) throw new Error("Owner reconnect cancelled")
   await ensure?.()

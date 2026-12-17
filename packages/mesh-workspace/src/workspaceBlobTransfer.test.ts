@@ -1,7 +1,13 @@
 import { expect, it } from "vitest"
-import { BLOB_CHUNK_BYTES, createBlobDescriptor, encodeBlobProofFrame } from "@meta-uber/mesh-blob"
-import type { MeshStream } from "@meta-uber/mesh-transport"
+import { BLOB_CHUNK_BYTES, createBlobDescriptor, encodeBlobProofFrame, readBlobProofFrame } from "@meta-uber/mesh-blob"
+import { MeshNetworkError, type MeshStream } from "@meta-uber/mesh-transport"
 import { receiveWorkspaceBlobRange } from "./workspaceBlobTransfer"
+
+it("Treats EOF inside a proof as a dropped stream and rejects an invalid length", async () => {
+  const parts = [Uint8Array.of(0, 0, 0, 2), Uint8Array.of(1)]
+  await expect(readBlobProofFrame(async () => parts.shift() ?? new Uint8Array())).rejects.toBeInstanceOf(MeshNetworkError)
+  await expect(readBlobProofFrame(async () => Uint8Array.of(0, 0, 0, 0))).rejects.toThrow("Invalid Bao proof frame length")
+})
 
 it("keeps frames bounded and stops before yielding a chunk received after access changes", async () => {
   const first = new Uint8Array(BLOB_CHUNK_BYTES).fill(1)

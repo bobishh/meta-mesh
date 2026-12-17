@@ -144,10 +144,15 @@ export function createArchiveRemote(accessInput: ArchiveRemoteAccess, port: Arch
         requestId, objectId, keyEpoch: object.keyEpoch }
       return verifiedReceipt(await request(`archives/${objectId}`, "PUT", access.writeToken, object, requestId), expected)
     },
-    async download(id: string): Promise<EncryptedArchiveObject> {
+    async download(id: string, maximumBytes?: number): Promise<EncryptedArchiveObject> {
       validateArchiveObjectId(id)
+      if (maximumBytes !== undefined && (!Number.isSafeInteger(maximumBytes) || maximumBytes < 0 || maximumBytes > 256 * 1024)) {
+        fail("Invalid archive download limit")
+      }
+      // AES-GCM adds a 16-byte tag; JSON framing and scope metadata fit in 1024 bytes.
+      const maximumResponseBytes = maximumBytes === undefined ? 360 * 1024 : Math.ceil((maximumBytes + 16) * 4 / 3) + 1024
       const object = captureEncryptedArchiveObject(await request(`archives/${id}`, "GET", access.readToken,
-        undefined, undefined, 360 * 1024), access.scopeId)
+        undefined, undefined, maximumResponseBytes), access.scopeId)
       if (await sha256Base64Url(canonicalBytes(object)) !== id) fail("Archive remote ciphertext hash integrity failure")
       await guard()
       return object

@@ -25,6 +25,8 @@ pub struct HistoryArchiveCatalogue {
     pub admission_revision: String,
     pub authority_revision: String,
     pub capture_revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_genesis: Option<String>,
     pub change_count: u64,
     pub authorization_count: u64,
     pub pending_original_count: u64,
@@ -354,6 +356,17 @@ impl VerifiedHistoryArchiveCapture {
         if decisions.len() != changes.len() {
             return Err("Native history decisions do not cover original changes".into());
         }
+        let mut genesis = changes.iter().filter(|(hash, (change, _))| {
+            change.deps().is_empty()
+                && matches!(
+                    decisions.get(hash.as_str()),
+                    Some(CausalAdmissionStatus::Admitted { .. })
+                )
+        });
+        let source_genesis = genesis
+            .next()
+            .filter(|_| genesis.next().is_none())
+            .map(|(hash, _)| hash.clone());
         let mut counts = [0u64; 3];
         let mut entity_versions = BTreeMap::<String, BTreeMap<String, String>>::new();
         let mut entity_entry_count = 0usize;
@@ -497,6 +510,7 @@ impl VerifiedHistoryArchiveCapture {
             admission_revision: self.preparation.admission_revision().into(),
             authority_revision: self.preparation.authority_digest().into(),
             capture_revision: self.capture_revision.clone(),
+            source_genesis,
             change_count: changes.len() as u64,
             authorization_count: source.records.len() as u64,
             pending_original_count: source.pending_change_bytes.len() as u64,

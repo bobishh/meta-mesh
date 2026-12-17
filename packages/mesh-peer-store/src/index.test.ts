@@ -3,6 +3,7 @@ import {
   PeerStore,
   peerStore,
   DEFAULT_PEER_DB_NAME,
+  STORE_AUTHORITY,
   mergePeerRecords,
   validatePeerRecord,
   validateNodeSecret,
@@ -358,6 +359,48 @@ describe("Peer Catalog & Node Secret Module (src/sync/peerStore.ts)", () => {
       expect(await store.getWorkspaceAuthority(authority.workspaceId)).toEqual(authority)
     })
 
+    it("Given admitted owner authority, when creating its transport projection, then keep authority unchanged and reject a different one", async () => {
+      const store = new PeerStore("owner-transport-projection", mockIdb as any)
+      const authority = { version: 1 as const, workspaceId: "projection", ownerPersonId: "owner", ownerPublicKey: "public-key",
+        epoch: 1, updatedAt: "2026-09-11T00:00:00.000Z", ownerCertificates: [] }
+      await store.putWorkspaceAuthority(authority)
+      await store.putWorkspaceCredentialProjection({ ...authority, transportSecret: "secret" })
+      expect(await store.getWorkspaceAuthority(authority.workspaceId)).toEqual(authority)
+      await expect(store.putWorkspaceCredentialProjection({ ...authority, epoch: 2, transportSecret: "secret" })).rejects.toThrow()
+      expect(await store.getWorkspaceAuthority(authority.workspaceId)).toEqual(authority)
+      const newer = { ...authority, epoch: 2 }
+      await store.compareAndSetVerifiedWorkspaceAuthority(authority, newer)
+      await store.putWorkspaceCredentialProjection({ ...newer, transportSecret: "secret" })
+      expect(await store.getWorkspaceCredential(authority.workspaceId)).toEqual({ ...newer, transportSecret: "secret" })
+      expect(await store.getWorkspaceAuthority(authority.workspaceId)).toEqual(newer)
+    })
+
+    it("Given a verified authority projection, when committing it, then replace only the captured authority and retry idempotently", async () => {
+      const store = new PeerStore("authority-exact-cas", mockIdb as any)
+      const previous = { version: 1 as const, workspaceId: "authority-cas", ownerPersonId: "owner", ownerPublicKey: "public-key",
+        epoch: 1, updatedAt: "2026-09-11T00:00:00.000Z", ownerCertificates: [] }
+      const projected = { ...previous, epoch: 2 }
+      await store.putWorkspaceAuthority(previous)
+      await store.compareAndSetVerifiedWorkspaceAuthority(previous, projected)
+      await store.compareAndSetVerifiedWorkspaceAuthority(previous, projected)
+      expect(await store.getWorkspaceAuthority(previous.workspaceId)).toEqual(projected)
+      await expect(store.compareAndSetVerifiedWorkspaceAuthority(previous, { ...projected, epoch: 3 })).rejects.toThrow()
+    })
+
+    it("Given rights retained in a connection record, reading stays read-only and disconnect preserves them", async () => {
+      const store = new PeerStore("authority-read-only", mockIdb as any)
+      const authority = { version: 1 as const, workspaceId: "retained", ownerPersonId: "owner", ownerPublicKey: "public-key",
+        epoch: 1, updatedAt: "2026-09-11T00:00:00.000Z", ownerCertificates: [] }
+      const credential = { ...authority, transportSecret: "saved-connection" }
+      await store.putWorkspaceCredential(credential)
+      expect(await store.getWorkspaceAuthority(authority.workspaceId)).toEqual(authority)
+      expect(await store.getWorkspaceAuthority(authority.workspaceId)).toEqual(authority)
+      expect(await store.getWorkspaceCredential(authority.workspaceId)).toEqual(credential)
+      await store.removeWorkspaceMeshData(authority.workspaceId)
+      expect(await store.getWorkspaceCredential(authority.workspaceId)).toBeNull()
+      expect(await store.listWorkspaceAuthorities()).toEqual([authority])
+    })
+
     it("Given a stale authority write racing with a newer generation, when it retries, then latest authority and snapshot stay durable", async () => {
       const store = new PeerStore("match-test-authority-write-race", mockIdb as any)
       const workspaceId = "ws_authority_race"
@@ -476,17 +519,6 @@ describe("Peer Catalog & Node Secret Module (src/sync/peerStore.ts)", () => {
         await store.putWorkspaceAuthority(authority)
         expect((await store.getWorkspaceAuthority(authority.workspaceId))?.localGrant).toEqual(grant)
       } finally { validate.mockRestore(); merge.mockRestore() }
-    })
-
-    it("Given an existing install upgrades, when slot zero starts, then it keeps the durable endpoint identity", async () => {
-      const store = new PeerStore("match-test-peer-instance-migration", mockIdb as any)
-      const legacySecret = new Uint8Array(32).fill(19)
-      const interimSlotSecret = await store.getOrCreateInstanceNodeSecret("slot-0")
-      expect(interimSlotSecret).not.toEqual(legacySecret)
-      await store.setNodeSecret(legacySecret)
-
-      expect(await store.getOrCreateInstanceNodeSecret("slot-0")).toEqual(legacySecret)
-      expect(await store.getOrCreateInstanceNodeSecret("slot-1")).not.toEqual(legacySecret)
     })
 
     it("Given two tabs on one device, when both advertise, then both transport instances remain under one device", async () => {
@@ -660,7 +692,7 @@ describe("Peer Catalog & Node Secret Module (src/sync/peerStore.ts)", () => {
       expect((await store.getWorkspaceAuthority(base.workspaceId))?.localGrant).toEqual(grant)
     })
 
-    it("atomically replaces only the expected revocation generation and keeps stale tabs from restoring old boundaries", async () => {
+    it("preserves retained revocation evidence when a stale tab writes credentials", async () => {
       const store = new PeerStore("match-test-revocation-boundary-repair", mockIdb as any)
       const base: WorkspaceMeshCredential = { version: 1, workspaceId: "ws_boundary_repair", ownerPersonId: "owner",
         ownerPublicKey: "public-key", ownerCertificates: [], transportSecret: "secret", epoch: 3,
@@ -671,15 +703,9 @@ describe("Peer Catalog & Node Secret Module (src/sync/peerStore.ts)", () => {
         workspaceHeads: ["admitted-head"] }, signature: "other-signature" }
       const replacement = { payload: { workspaceId: base.workspaceId, ownerPersonId: "owner", personId: "keeper", epoch: 7,
         workspaceHeads: ["admitted-head"] }, signature: "new-owner-signature" }
-      await store.putWorkspaceCredential({ ...base, catalog: { revocations: [old, other] } })
-
-      const repaired = await store.replaceWorkspaceRevocationGeneration({ workspaceId: base.workspaceId,
-        personId: "keeper", expected: [old], replacements: [replacement] })
-      expect((repaired.catalog as any).revocations).toEqual([other, replacement])
-      expect((repaired.catalog as any).revocationBoundaryHistory).toEqual([
-        { personId: "keeper", removed: [old], replacements: [replacement], repairedAt: repaired.updatedAt },
-      ])
-
+      await store.putWorkspaceCredential({ ...base, catalog: { revocations: [other, replacement],
+        revocationBoundaryHistory: [{ personId: "keeper", removed: [old], replacements: [replacement], repairedAt: base.updatedAt }],
+      } })
       await store.putWorkspaceCredential({ ...base, updatedAt: "2026-09-12T00:00:00.000Z", catalog: { revocations: [old] } })
       await expect(store.getWorkspaceCredential(base.workspaceId)).resolves.toMatchObject({
         catalog: { revocations: [other, replacement], revocationBoundaryHistory: expect.any(Array) },
@@ -687,27 +713,6 @@ describe("Peer Catalog & Node Secret Module (src/sync/peerStore.ts)", () => {
       await expect(store.getWorkspaceAuthority(base.workspaceId)).resolves.toMatchObject({
         catalog: { revocations: [other, replacement], revocationBoundaryHistory: expect.any(Array) },
       })
-    })
-
-    it("rejects stale, foreign-target, or non-advancing revocation boundary repair requests", async () => {
-      const store = new PeerStore("match-test-revocation-boundary-repair-reject", mockIdb as any)
-      const base: WorkspaceMeshCredential = { version: 1, workspaceId: "ws_boundary_repair_reject", ownerPersonId: "owner",
-        ownerPublicKey: "public-key", ownerCertificates: [], transportSecret: "secret", epoch: 3,
-        updatedAt: "2026-09-11T00:03:00.000Z", catalog: { revocations: [
-          { payload: { workspaceId: "ws_boundary_repair_reject", ownerPersonId: "owner", personId: "keeper", epoch: 6 }, signature: "old" },
-        ] } }
-      await store.putWorkspaceCredential(base)
-      const old = (base.catalog as any).revocations[0]
-      const replacement = { payload: { workspaceId: base.workspaceId, ownerPersonId: "owner", personId: "keeper", epoch: 7 }, signature: "new" }
-      await expect(store.replaceWorkspaceRevocationGeneration({ workspaceId: base.workspaceId, personId: "keeper",
-        expected: [{ ...old, signature: "stale" }], replacements: [replacement] })).rejects.toThrow(/changed during/)
-      await expect(store.replaceWorkspaceRevocationGeneration({ workspaceId: base.workspaceId, personId: "keeper",
-        expected: [old], replacements: [{ ...replacement, payload: { ...replacement.payload, personId: "other" } }] }))
-        .rejects.toThrow(/advance the same generation/)
-      await expect(store.replaceWorkspaceRevocationGeneration({ workspaceId: base.workspaceId, personId: "keeper",
-        expected: [old], replacements: [{ ...replacement, payload: { ...replacement.payload, epoch: 6 } }] }))
-        .rejects.toThrow(/advance the same generation/)
-      await expect(store.getWorkspaceCredential(base.workspaceId)).resolves.toMatchObject({ catalog: { revocations: [old] } })
     })
 
     it("persists a collapsed multi-step ownership chain that returns to its original owner", async () => {

@@ -23,11 +23,7 @@ use crate::{
     provisioning::{KeeperCredentials, relay_mode},
 };
 
-const CAPABILITIES: [&str; 3] = [
-    "iroh-gossip-v1",
-    "automerge-sync-v1",
-    "device-revocation-v1",
-];
+const CAPABILITIES: [&str; 2] = ["workspace-engine-v1", "device-revocation-v1"];
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

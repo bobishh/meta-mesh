@@ -10,7 +10,6 @@ use std::{
     str::FromStr,
 };
 
-pub const MAX_PROOF_FRAME_BYTES: usize = 256 * 1024;
 pub const MAX_PROOF_PAGE_BYTES: usize = 224 * 1024;
 pub const MAX_PROOF_REQUEST_HASHES: usize = 1024;
 pub const MAX_PROOF_TRANSFER_RECORDS: usize = 1_000_000;
@@ -1614,75 +1613,32 @@ mod tests {
         );
     }
     #[test]
-    fn frozen_source_avoids_reloading_and_proof_only_additions_change_identity() {
+    fn frozen_source_serves_repeated_reads_and_rejects_a_changed_proof_set() {
         let (document, empty, mut proof) = fixture(2, 70_000);
         let initial = manifest(&document, &proof);
         let receiver = AuthorizationPageReceiver::new(initial.clone(), &document, &empty).unwrap();
-        let request = serde_json::to_vec(&receiver.request().unwrap().unwrap()).unwrap();
-        let mut runtime = crate::MeshScopeRuntime::new("board", "secret").unwrap();
-        assert!(
-            runtime
-                .provide_cached_proof_page(&request)
-                .unwrap()
-                .is_none()
-        );
-        let frame = runtime
-            .provide_proof_page(&request, &document, proof.clone())
-            .unwrap();
+        let request = receiver.request().unwrap().unwrap();
+        let source = PreparedAuthorizationSource::new(&document, &proof, &initial).unwrap();
         assert_eq!(
-            runtime.provide_cached_proof_page(&request).unwrap(),
-            Some(frame)
+            serde_json::to_value(source.page(request.clone()).unwrap()).unwrap(),
+            serde_json::to_value(source.page(request).unwrap()).unwrap()
         );
+
         let mut additional = proof["records"][0].clone();
         additional["signed"]["signature"] = json!("additional-proof");
         proof["records"].as_array_mut().unwrap().push(additional);
         let changed = manifest(&document, &proof);
         assert_ne!(initial.transfer_id, changed.transfer_id);
-        let receiver = AuthorizationPageReceiver::new(changed, &document, &empty).unwrap();
-        let request = serde_json::to_vec(&receiver.request().unwrap().unwrap()).unwrap();
+        let receiver = AuthorizationPageReceiver::new(changed.clone(), &document, &empty).unwrap();
+        let request = receiver.request().unwrap().unwrap();
         assert!(
-            runtime
-                .provide_cached_proof_page(&request)
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            runtime
-                .provide_proof_page(&request, &document, proof)
-                .is_ok()
-        );
-    }
-    #[test]
-    fn standalone_transfer_cannot_complete_or_publish_before_last_page() {
-        let (document, empty, proof) = fixture(4, 70_000);
-        let mut runtime = crate::MeshScopeRuntime::new("board", "secret").unwrap();
-        let effect = runtime
-            .begin_authorization_transfer(
-                &document,
-                &empty,
-                serde_json::to_value(manifest(&document, &proof)).unwrap(),
-            )
-            .unwrap();
-        assert!(matches!(
-            effect,
-            crate::MeshScopeFrameEffect::ProofRequest { .. }
-        ));
-        assert!(
-            runtime
-                .complete_document_receive(true)
+            source
+                .page(request.clone())
                 .unwrap_err()
-                .contains("incomplete")
+                .contains("Wrong frozen proof source")
         );
-        runtime.reject_document_receive().unwrap();
-        assert!(
-            runtime
-                .begin_authorization_transfer(
-                    &document,
-                    &empty,
-                    serde_json::to_value(manifest(&document, &proof)).unwrap()
-                )
-                .is_ok()
-        );
+        let changed_source = PreparedAuthorizationSource::new(&document, &proof, &changed).unwrap();
+        assert!(changed_source.page(request).is_ok());
     }
     #[test]
     fn request_hash_batch_shrinks_to_include_large_authority_evidence() {

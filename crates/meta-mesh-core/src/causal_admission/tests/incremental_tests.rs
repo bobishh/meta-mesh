@@ -35,6 +35,7 @@ fn given_admitted_history_when_one_owner_change_arrives_then_only_evaluate_the_e
         ));
     }
     let base_document = document.save();
+    crate::authorization::DOCUMENT_GRAPH_LOADS.with(|loads| loads.set(0));
     let base = evaluate_fixture(CausalAdmissionInput {
         records: records.clone(),
         snapshot: snapshot(owner.clone(), base_document.clone()),
@@ -47,6 +48,7 @@ fn given_admitted_history_when_one_owner_change_arrives_then_only_evaluate_the_e
             .iter()
             .all(|decision| matches!(decision.status, CausalAdmissionStatus::Admitted { .. }))
     );
+    crate::authorization::DOCUMENT_GRAPH_LOADS.with(|loads| assert_eq!(loads.get(), 0));
     let unchanged = extend_fixture(
         &base_document,
         base.decisions.clone(),

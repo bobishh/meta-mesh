@@ -76,6 +76,44 @@ fn entries(
     Ok(found.into_iter().collect())
 }
 
+/// Read an entity index from the signed catalogue of an already verified baseline.
+pub fn list_archived_peer_entity_changes(
+    basis: &VerifiedReceivedHistoryBaseline,
+    entity_id: &str,
+    reader: &mut impl super::HistoryArchivePlaintextReader,
+) -> Result<Vec<HistoryCapturedChange>, String> {
+    let payload = &basis.envelope().payload;
+    let catalogue = &payload.archive;
+    let digest = super::history_entity_index_id(entity_id)?;
+    let mut source = PlaintextSource { reader };
+    let mut bounded = source::BoundedSource::new(&mut source, 64 * 1024 * 1024, 42_048);
+    let encoded = source::index_record(&catalogue.context, &catalogue.root, &format!("entity/{digest}"), &mut bounded)?;
+    let index: super::HistoryCapturedEntityIndex = serde_json::from_slice(&encoded)
+        .map_err(|_| "Invalid archived entity index")?;
+    let expected_context = HistoryArchiveTreeContext { index_id: format!("entity/{digest}/versions"), ..catalogue.context.clone() };
+    if index.kind != "workspace-history-entity-index" || index.version != 1 || index.entity_id != entity_id || index.context != expected_context {
+        return Err("Archived entity index differs from its signed catalogue".into());
+    }
+    let mut result = Vec::new();
+    for (key, id) in entries(&index.context, &index.root, &mut bounded)? {
+        let raw = bounded.read_bound(&HistoryArchiveObjectBinding {
+            context: catalogue.context.clone(), object_kind: "record".into(), part_index: 0, part_count: 1,
+        }, &id)?;
+        let record: HistoryCapturedChange = serde_json::from_slice(&raw).map_err(|_| "Malformed original history change record")?;
+        let metadata = record.metadata.as_ref().ok_or("Archived entity has no metadata")?;
+        let descending_time = u64::MAX - ((metadata.time as u64) ^ (1u64 << 63));
+        if record.kind != "workspace-history-archive-record" || record.version != 1 || record.workspace_id != payload.workspace_id ||
+            record.history_epoch != payload.history_epoch || record.capture_revision != catalogue.capture_revision ||
+            record.admission_revision != catalogue.admission_revision || record.authority_revision != catalogue.authority_revision ||
+            record.admission_policy != payload.admission_policy || !metadata.entity_ids.iter().any(|id| id == entity_id) ||
+            key != format!("{descending_time:016x}/{}", record.hash) {
+            return Err("Archived entity record differs from its signed catalogue".into());
+        }
+        result.push(record);
+    }
+    Ok(result)
+}
+
 /// Verify original bytes and bounded dependency closure under the signed catalogue, preserving its original observation.
 /// This never authorizes the old change anew; restoring is a separate fresh command under current rights.
 pub fn read_archived_entity_version(

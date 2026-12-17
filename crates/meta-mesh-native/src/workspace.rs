@@ -23,7 +23,7 @@ use meta_mesh_core::{
     blob::{
         BLOB_CHUNK_BYTES, BlobDescriptor,
         bao::decode_peer_chunk,
-        chunk_index,
+        chunk_index, decrypt_blob_chunk, derive_rusty_blob_chunk,
         range::{BlobRange, encode_proof_frame},
     },
     public_key_from_seed, public_key_id,
@@ -77,6 +77,21 @@ struct PeerPullResponse {
     batch: Option<PeerBatch>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PeerProbe {
+    protocol: String,
+    handshake: Value,
+    probe: bool,
+}
+
+#[derive(Serialize)]
+struct PeerProbeResponse {
+    handshake: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<meta_mesh_core::session_admission::WorkspaceAccessNotice>,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BlobRequest {
@@ -91,6 +106,7 @@ type ActiveBlobPeer = (String, NativeRpcResponseStream);
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RpcRequest {
+    Probe(PeerProbe),
     Changes(PeerRequest),
     Pull(PeerPull),
     Blob(BlobRequest),
@@ -328,6 +344,7 @@ where
                     handshake: response.handshake,
                     id: batch.id,
                     frame: batch.frame,
+                    retain_departure_receipt: false,
                 })
                 .await?,
             );
@@ -373,6 +390,29 @@ where
     pub async fn handle_rpc(&self, request: NativeRpcRequest) -> Result<Vec<Effect>, BoxError> {
         let wire = match serde_json::from_slice(request.payload())? {
             RpcRequest::Changes(wire) => wire,
+            RpcRequest::Probe(wire) => {
+                if wire.protocol != PROTOCOL || !wire.probe {
+                    return Err("Invalid workspace presence probe".into());
+                }
+                let endpoint = request.remote_endpoint_id().to_string();
+                let checkpoint = self.checkpoint.lock().await;
+                let engine = self.engine(checkpoint.as_deref())?;
+                let now = now_ms()?;
+                let notice = match engine.verify_peer_access(&endpoint, wire.handshake.clone(), now)
+                {
+                    Ok(_) => None,
+                    Err(error) => Some(
+                        engine
+                            .peer_access_notice(&endpoint, wire.handshake, now)?
+                            .ok_or(error)?,
+                    ),
+                };
+                request.respond(serde_json::to_vec(&PeerProbeResponse {
+                    handshake: self.handshake.clone(),
+                    notice,
+                })?)?;
+                return Ok(vec![]);
+            }
             RpcRequest::Pull(wire) => {
                 if wire.protocol != PROTOCOL {
                     return Err("Unexpected workspace RPC protocol".into());
@@ -398,16 +438,41 @@ where
         if wire.protocol != PROTOCOL {
             return Err("Unexpected workspace RPC protocol".into());
         }
+        let endpoint = request.remote_endpoint_id().to_string();
+        if !wire.frame.departure_blobs.is_empty() {
+            let already_received = {
+                let checkpoint = self.checkpoint.lock().await;
+                let engine = self.engine(checkpoint.as_deref())?;
+                engine.verify_departure_blobs(
+                    &endpoint,
+                    wire.handshake.clone(),
+                    &wire.id,
+                    &wire.frame,
+                    now_ms()?,
+                )?
+            };
+            if !already_received {
+                self.dispatch(Event::PeerRoute {
+                    endpoint: endpoint.clone(),
+                    handshake: wire.handshake.clone(),
+                })
+                .await?;
+                for descriptor in &wire.frame.departure_blobs {
+                    self.cache_blob(descriptor.clone()).await?;
+                }
+            }
+        }
         let effects = self
             .dispatch(Event::PeerFrame {
-                endpoint: request.remote_endpoint_id().to_string(),
+                endpoint,
                 handshake: wire.handshake,
                 id: wire.id,
                 frame: wire.frame,
+                retain_departure_receipt: true,
             })
             .await?;
         let Some(ack) = effects.iter().find_map(|effect| match effect {
-            Effect::AckPeer { id } => Some(id.clone()),
+            Effect::AckPeer { id, .. } => Some(id.clone()),
             _ => None,
         }) else {
             return Err("Workspace RPC did not produce a durable ACK".into());
@@ -489,9 +554,9 @@ where
             Effect::AckPeer { .. } => return Ok(None),
             Effect::Invalidate { .. }
             | Effect::Departed { .. }
+            | Effect::SendPeerPayload { .. }
             | Effect::RecoverWorkspace { .. }
-            | Effect::ProvisionKeeper { .. }
-            | Effect::VerifiedChunk { .. } => return hooks(effect).await,
+            | Effect::ProvisionKeeper { .. } => return hooks(effect).await,
             _ => self.ensure_current().await?,
         }
         let event = match effect {
@@ -549,7 +614,6 @@ where
                 id,
                 object,
                 observed_sequence,
-                ..
             } => match self.rusty()?.put_object(&object, observed_sequence).await {
                 Ok(()) => Event::MirrorStored { id },
                 Err(error) if error.is::<RustyCheckpointRequired>() => {
@@ -585,18 +649,14 @@ where
                 object_id,
                 bytes,
             } => {
-                self.rusty()?.put_chunk(&object_id, &bytes).await?;
+                let receipt = self.rusty()?.put_chunk(&object_id, &bytes).await?;
                 Event::BlobStored {
                     blob_id: descriptor.blob_id,
                     index,
                     object_id,
+                    receipt,
                 }
             }
-            Effect::GetChunk {
-                descriptor,
-                index,
-                object_id,
-            } => self.fetch_chunk(descriptor, index, &object_id).await?,
             _ => unreachable!("host effects handled above"),
         };
         Ok(Some(event))
@@ -617,7 +677,8 @@ where
     ) -> Result<(), BoxError> {
         let engine = self.engine(self.checkpoint.lock().await.as_deref())?;
         engine.verify_peer_access(endpoint, handshake, now_ms()?)?;
-        Ok(engine.verify_blob_reference(descriptor)?)
+        engine.verify_blob_reference(descriptor)?;
+        Ok(())
     }
 
     async fn serve_blob_range(
@@ -633,7 +694,7 @@ where
             .try_acquire()
             .map_err(|_| "Keeper blob stream limit reached")?;
         let endpoint = request.remote_endpoint_id().to_string();
-        let range = self
+        let (range, _) = self
             .engine(self.checkpoint.lock().await.as_deref())?
             .verify_peer_blob_range(
                 &endpoint,
@@ -743,41 +804,24 @@ where
         descriptor: &BlobDescriptor,
         index: u64,
     ) -> Result<Vec<u8>, BoxError> {
-        let effects = self
-            .dispatch(Event::ReadBlobChunk {
-                descriptor: descriptor.clone(),
-                index,
-            })
-            .await?;
-        let [Effect::GetChunk { object_id, .. }] = effects.as_slice() else {
-            return Err("Missing blob download effect".into());
-        };
-        let response = self
-            .fetch_chunk(descriptor.clone(), index, object_id)
-            .await?;
-        let mut effects = self.dispatch(response).await?;
-        let Some(Effect::VerifiedChunk { bytes, .. }) = effects.pop() else {
-            return Err("Missing verified blob chunk".into());
-        };
-        Ok(bytes)
-    }
-
-    async fn fetch_chunk(
-        &self,
-        descriptor: BlobDescriptor,
-        index: u64,
-        id: &str,
-    ) -> Result<Event, BoxError> {
-        let bytes = self
-            .rusty()?
-            .get_chunk(id)
-            .await?
-            .ok_or("Rusty blob chunk unavailable")?;
-        Ok(Event::BlobCiphertext {
-            descriptor,
-            index,
-            bytes,
-        })
+        let scope = self
+            .config
+            .mirror
+            .as_ref()
+            .ok_or("Workspace has no Rusty mirror")?;
+        let rusty = self.rusty()?;
+        for key in scope.blob_keys() {
+            let chunk = derive_rusty_blob_chunk(key, descriptor, index)?;
+            if let Some(ciphertext) = rusty.get_chunk(&chunk.object_id).await? {
+                let engine = self.engine(self.checkpoint.lock().await.as_deref())?;
+                if !engine.transfer_allowed() {
+                    return Err("Workspace transfer access is fenced".into());
+                }
+                engine.verify_blob_reference(descriptor)?;
+                return Ok(decrypt_blob_chunk(&chunk, &ciphertext)?);
+            }
+        }
+        Err("Rusty blob chunk unavailable".into())
     }
 
     pub async fn store_blob(
@@ -791,7 +835,10 @@ where
             .put_stream(&descriptor, source)
             .await?;
         if self.config.mirror.is_some() {
-            self.dispatch(Event::QueueBlob { descriptor }).await?;
+            self.dispatch(Event::QueueBlobs {
+                descriptors: vec![descriptor],
+            })
+            .await?;
         }
         Ok(())
     }

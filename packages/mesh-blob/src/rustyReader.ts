@@ -4,28 +4,44 @@ import { decryptBlobChunk, deriveRustyBlobChunk, encryptBlobChunk } from "./rust
 import { chunkBlobSource, type BlobByteSource } from "./stream"
 
 /** The object backend resolves the deterministic ID inside the caller's Rusty scope and key epoch. */
+export class RustyBlobUnavailableError extends Error {
+  readonly status = 404
+
+  constructor() {
+    super("Rusty blob chunk unavailable")
+    this.name = "RustyBlobUnavailableError"
+  }
+}
+
 export class RustyBlobReader implements BlobReader {
-  private readonly scopeKey: Uint8Array
+  private readonly scopeKeys: readonly Uint8Array[]
 
   constructor(
-    scopeKey: Uint8Array,
+    scopeKey: Uint8Array | readonly Uint8Array[],
     private readonly getObject: (id: string) => Promise<Uint8Array | undefined>,
     // Optional Bao check against the root even when other members know the scope key.
     private readonly verifyChunk?: (descriptor: BlobDescriptor, index: number, bytes: Uint8Array) => void | Promise<void>,
   ) {
-    this.scopeKey = scopeKey.slice()
+    this.scopeKeys = (scopeKey instanceof Uint8Array ? [scopeKey] : scopeKey).map(key => key.slice())
   }
 
   async readRange(input: BlobDescriptor, offset: number, length: number): Promise<BlobByteSource> {
     const descriptor = { ...validateBlobDescriptor(input) }
     const plan = computeBlobChunkPlan(descriptor.size, offset, length)
-    const { scopeKey, getObject, verifyChunk } = this
+    const { scopeKeys, getObject, verifyChunk } = this
     return (async function* () {
+      let candidates = scopeKeys
       for (let index = plan.firstChunk; index < plan.endChunk; index++) {
-        const chunk = deriveRustyBlobChunk(scopeKey, descriptor, index)
-        const ciphertext = await getObject(chunk.objectId)
-        if (!ciphertext) throw Object.assign(new Error("Rusty blob chunk unavailable"), { status: 404 })
-        const bytes = await decryptBlobChunk(chunk, ciphertext)
+        let bytes: Uint8Array | undefined
+        for (const key of candidates) {
+          const chunk = deriveRustyBlobChunk(key, descriptor, index)
+          const ciphertext = await getObject(chunk.objectId)
+          if (!ciphertext) continue
+          bytes = await decryptBlobChunk(chunk, ciphertext)
+          if (candidates[0] !== key) candidates = [key, ...candidates.filter(candidate => candidate !== key)]
+          break
+        }
+        if (!bytes) throw new RustyBlobUnavailableError()
         await verifyChunk?.(descriptor, index, bytes)
         const start = index * BLOB_CHUNK_BYTES
         yield bytes.subarray(Math.max(0, offset - start), Math.min(bytes.length, plan.end - start))

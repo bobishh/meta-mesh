@@ -8,7 +8,6 @@ export type BrowserMeshLifecycleHost = {
   trace(event: string, detail?: Record<string, unknown>, level?: "info" | "warn"): void
   reportRestart(error: unknown): void
   notify(): Promise<void>
-  retryChanged(): void
 }
 
 /**
@@ -86,7 +85,6 @@ export class BrowserMeshLifecycle {
         this.clearWait()
         this.abortController?.abort()
         this.abortController = undefined
-        this.host.retryChanged()
         await this.shutdownAfterRun()
         await this.task?.catch(() => {})
         this.task = undefined

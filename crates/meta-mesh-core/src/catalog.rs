@@ -107,14 +107,6 @@ pub fn merge_verified_peer_catalog(
         let handshake = MeshHandshake {
             workspace_id: authority.workspace_id.clone(),
             peer: bundle.clone(),
-            revocations: Vec::new(),
-            device_revocations: Vec::new(),
-            departures: Vec::new(),
-            ownership_transfers: Vec::new(),
-            succession_policy: None,
-            succession_votes: Vec::new(),
-            succession_claims: Vec::new(),
-            owner_workspace_ids: None,
             capabilities: MESH_CAPABILITIES
                 .iter()
                 .map(|value| (*value).into())

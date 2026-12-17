@@ -971,6 +971,28 @@ mod tests {
         assert!(plan(None, vec![snapshot]).unwrap().is_some());
     }
 
+    #[test]
+    fn invitation_preserves_the_genesis_owner_of_a_recovered_workspace() {
+        let (owner, _, _) = authority([1; 32], [2; 32]);
+        let previous = json!({ "workspaceId": "scope-a", "ownerPersonId": owner.person_id,
+            "ownerPublicKey": owner.public_key, "genesisOwnerPersonId": "creator" });
+        for (credential, authority) in [(Some(previous.clone()), None), (None, Some(previous))] {
+            let planned = crate::plan_invitation_credential(crate::InvitationCredentialInput {
+                workspace_id: "scope-a".into(),
+                envelope: json!({ "workspaceId": "scope-a", "ownerPersonId": owner.person_id,
+                    "ownerPublicKey": owner.public_key, "ownerCertificates": owner.certificates,
+                    "genesisOwnerPersonId": "substituted", "epoch": 3, "transportSecret": "secret" }),
+                previous_credential: credential,
+                previous_authority: authority,
+                local_person_id: owner.person_id.clone(),
+                local_grant: None,
+                updated_at: TEST_TIME.into(),
+            })
+            .unwrap();
+            assert_eq!(planned["genesisOwnerPersonId"], "creator");
+        }
+    }
+
     fn signed_grant(
         seed: &[u8; 32],
         signer: &str,

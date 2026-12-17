@@ -213,11 +213,15 @@ export async function readRustyJson(response: Response, maximumBytes?: number): 
 
 export async function verifyRustyStorageReceipt(receipt: RustyStorageReceipt, access: RustyReplicaAccess,
   object: BlindObject, requestId: string): Promise<void> {
+  return verifyStorageReceipt(receipt, access, object.keyEpoch, await rustyObjectId(object), requestId)
+}
+
+async function verifyStorageReceipt(receipt: RustyStorageReceipt, access: RustyReplicaAccess,
+  keyEpoch: number, objectId: string, requestId: string): Promise<void> {
   const payload = receipt?.payload
   const serviceId = await publicKeyId(access.servicePublicKey)
-  const objectId = await rustyObjectId(object)
   const expected: RustyStorageReceipt["payload"] = { kind: "blind-storage-receipt", version: 2, serviceId,
-    scopeId: access.scopeId, keyEpoch: object.keyEpoch, objectId, sequence: payload?.sequence,
+    scopeId: access.scopeId, keyEpoch, objectId, sequence: payload?.sequence,
     policyRevision: access.policyRevision, requestId }
   if (!payload || !Number.isSafeInteger(payload.sequence) || payload.sequence < 1 ||
       !Number.isSafeInteger(payload.keyEpoch) || payload.keyEpoch < 1 || receipt.signerKeyId !== serviceId ||
@@ -232,18 +236,22 @@ export function rustyProducerHeaders(access: RustyReplicaAccess): Record<string,
     ...(access.clientBuild && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(access.clientBuild) ? { "X-Rusty-Build": access.clientBuild } : {}) }
 }
 
-export async function uploadRustyObject(access: RustyReplicaAccess, object: BlindObject, requestId: string,
+/** Use the object ID as the durable retry identity unless the caller supplies its own. */
+export async function uploadRustyObject(access: RustyReplicaAccess, object: BlindObject, requestId?: string,
   observedSequence = 0, fetcher: RustyFetch = fetch): Promise<RustyStorageReceipt> {
   if (!Number.isSafeInteger(observedSequence) || observedSequence < 0 ||
-      typeof requestId !== "string" || !/^[\x21-\x7e]{1,128}$/.test(requestId)) throw new Error("Invalid Rusty upload request")
+      requestId !== undefined && (typeof requestId !== "string" || !/^[\x21-\x7e]{1,128}$/.test(requestId))) throw new Error("Invalid Rusty upload request")
+  object = { ...object }
+  access = { ...access }
   const id = await rustyObjectId(object)
+  requestId ??= id
   const response = await fetchRusty(`${rustyOrigin(access.origin)}/v2/scopes/${encodeURIComponent(access.scopeId)}/objects/${id}?observedSequence=${observedSequence}`, {
     method: "PUT", signal: AbortSignal.timeout(30000),
     headers: { ...rustyProducerHeaders(access), Authorization: `Bearer ${access.writeToken}`, "Content-Type": "application/json", "X-Rusty-Request-Id": requestId },
     body: JSON.stringify(object),
   }, fetcher)
   const receipt = await readRustyJson(response, 16 * 1024) as RustyStorageReceipt
-  await verifyRustyStorageReceipt(receipt, access, object, requestId)
+  await verifyStorageReceipt(receipt, access, object.keyEpoch, id, requestId)
   return receipt
 }
 

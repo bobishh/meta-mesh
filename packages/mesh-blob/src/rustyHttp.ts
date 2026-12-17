@@ -4,6 +4,6 @@ import type { RustyBlobObjects } from "./rustyReader"
 export function rustyBlobChunkObjects(access: RustyReplicaAccess, fetcher?: RustyFetch): RustyBlobObjects {
   return {
     getObject: id => getRustyBlobChunk(access, id, fetcher),
-    putObject: (id, bytes) => putRustyBlobChunk(access, id, bytes, fetcher),
+    putObject: async (id, bytes) => { await putRustyBlobChunk(access, id, bytes, fetcher) },
   }
 }

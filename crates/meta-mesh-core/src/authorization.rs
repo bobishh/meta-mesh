@@ -453,7 +453,14 @@ impl ValidatedWorkspaceWriteAuthorizationContext {
     ) -> Result<Self, String> {
         validate_snapshot_limits(raw)?;
         let graph = project_authority_boundaries(raw, document, suffix, records, needed);
-        let mut context = Self::from_history(raw, i128::MAX / 2, Some(&graph))?;
+        Self::from_causal_graph(raw, &graph)
+    }
+
+    pub(crate) fn from_causal_graph(
+        raw: &WorkspaceWriteAuthorizationSnapshot,
+        graph: &DocumentGraph,
+    ) -> Result<Self, String> {
+        let mut context = Self::from_history(raw, i128::MAX / 2, Some(graph))?;
         context.enforce_automation_expiry = false;
         Ok(context)
     }
@@ -1149,7 +1156,7 @@ fn ancestry(
 #[cfg(test)]
 std::thread_local! {
     pub(crate) static DOCUMENT_GRAPH_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static DOCUMENT_GRAPH_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static DOCUMENT_GRAPH_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn document_hashes(

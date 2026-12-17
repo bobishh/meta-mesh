@@ -11,7 +11,6 @@ pub mod invitation;
 pub mod node;
 pub mod pairing;
 pub mod runtime;
-pub mod session_lifecycle;
 
 pub use blobs::{BlobDescriptor, BlobEngine, ParsedTicket, WasmBlobEngine};
 pub use gossip::{GossipEngine, GossipPacket, WasmGossipEngine};
@@ -20,11 +19,7 @@ pub use pairing::{
     WasmIngressBudgetProfile, WasmPairingCodec, WasmWorkspaceJoinHandoff,
     WasmWorkspaceJoinHandshake,
 };
-pub use runtime::{
-    WasmGossipLifecycleState, WasmLiveWorkspaceSession, WasmMeshBatchDeliveryFlow,
-    WasmMeshHandshakeFlow, WasmMeshLifecycleState, WasmMeshRuntimeState, WasmMeshScopeRuntime,
-};
-pub use session_lifecycle::WasmMeshSessionLifecycle;
+pub use runtime::{WasmMeshBatchDeliveryFlow, WasmMeshLifecycleState, WasmRelayDialPolicy};
 
 #[cfg(target_family = "wasm")]
 pub use automerge::{WasmAutomergeDeviceSyncFlow, WasmAutomergeSyncEngine};

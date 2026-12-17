@@ -17,7 +17,7 @@ pub use catalogue::{
     HistoryCapturedEntityIndex, history_entity_index_id,
 };
 pub use entity_history::{
-    VerifiedArchivedEntityVersion, read_archived_entity_version, read_archived_peer_entity_version,
+    VerifiedArchivedEntityVersion, list_archived_peer_entity_changes, read_archived_entity_version, read_archived_peer_entity_version,
 };
 pub use source::HistoryArchivePlaintextReader;
 pub use storage::{

@@ -41,6 +41,16 @@ pub struct CausalAdmissionPlan {
     /// Valid Automerge save containing only admitted changes and their admitted
     /// dependency closure. Raw signed history remains host-owned evidence.
     pub authorized_document: Vec<u8>,
+    /// Internal pressure measured while admission already holds the parsed changes.
+    #[serde(skip)]
+    pub history_pressure: Option<HistoryPressure>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPressure {
+    pub admitted_changes: usize,
+    pub encoded_bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +69,7 @@ pub struct CausalAdmissionExtension {
 }
 
 struct AdmittedPrefix {
+    pressure: Option<HistoryPressure>,
     heads: Vec<automerge::ChangeHash>,
     change_count: usize,
     contains_automation: bool,
@@ -125,8 +136,7 @@ pub struct CausalContentChange<'a> {
     pub person_id: &'a str,
     pub device_id: &'a str,
     node: &'a ChangeNode,
-    raw: &'a mut Option<AutoCommit>,
-    document: &'a [u8],
+    raw: &'a mut AutoCommit,
     root_cache: &'a mut CausalRootCache,
 }
 
@@ -142,7 +152,7 @@ impl CausalContentChange<'_> {
     /// Read the raw history. Only `roots` isolates the change's causal view.
     pub fn document_and_change(&mut self) -> Result<(&Automerge, &Change), String> {
         Ok((
-            admission_document(self.raw, self.document)?.document(),
+            self.raw.document(),
             self.node.change(),
         ))
     }
@@ -150,7 +160,7 @@ impl CausalContentChange<'_> {
     /// Roots at this change's dependencies and result, excluding other branches.
     pub fn roots(&mut self) -> Result<(Rc<HydratedValue>, Rc<HydratedValue>), String> {
         self.root_cache
-            .change_views(admission_document(self.raw, self.document)?, self.node)
+            .change_views(self.raw, self.node)
             .map_err(str::to_string)
     }
 }
@@ -306,10 +316,14 @@ pub fn evaluate_extension(
     let mut base = AutoCommit::load(base_document)
         .map_err(|_| extension_not_applicable("admitted base document is invalid"))?;
     let heads = base.get_heads();
+    let mut encoded_bytes = 0;
     let hashes = base
-        .get_changes_meta(&[])
-        .into_iter()
-        .map(|change| change.hash.to_string())
+        .get_changes(&[])
+        .iter()
+        .map(|change| {
+            encoded_bytes += change.raw_bytes().len();
+            change.hash().to_string()
+        })
         .collect::<HashSet<_>>();
     let classified = decisions
         .iter()
@@ -342,6 +356,7 @@ pub fn evaluate_extension(
         Some(AdmittedPrefix {
             heads,
             decisions,
+            pressure: Some(HistoryPressure { admitted_changes: reused_changes, encoded_bytes }),
             change_count: reused_changes,
             contains_automation,
         }),
@@ -388,6 +403,8 @@ pub fn evaluate_from_frontier(
         Some(AdmittedPrefix {
             heads,
             change_count: reused_changes,
+            // The compact frontier carries no byte count. Never rescan its prefix.
+            pressure: None,
             contains_automation: frontier.contains_automation,
             decisions: Vec::new(),
         }),
@@ -402,96 +419,6 @@ pub fn evaluate_from_frontier(
 
 pub fn extension_not_applicable(reason: &str) -> String {
     format!("Causal admission extension is not applicable: {reason}")
-}
-
-/// Verify one local Automation change extending the host's exact admitted base,
-/// then apply the application's content restriction.
-pub fn evaluate_authored_automation_change(
-    base_document: &[u8],
-    input: CausalAdmissionInput,
-    validate_content: impl FnOnce(
-        CausalContentChange<'_>,
-        &IncomingWorkspaceChangeAuthorization,
-    ) -> Result<(), String>,
-) -> Result<crate::AuthorizedWorkspaceChange, String> {
-    if input.records.len() != 1
-        || !input.pending_change_bytes.is_empty()
-        || base_document.len() > MAX_CAUSAL_ADMISSION_BYTES
-        || input.snapshot.document.len() > MAX_CAUSAL_ADMISSION_BYTES
-    {
-        return Err("Authored Automation admission requires one signed change".into());
-    }
-    let mut base =
-        AutoCommit::load(base_document).map_err(|_| "Invalid admitted Automation base document")?;
-    let heads = base.get_heads();
-    if heads.is_empty() {
-        return Err("Authored Automation change requires an admitted base".into());
-    }
-    let mut raw = AutoCommit::load(&input.snapshot.document)
-        .map_err(|_| "Invalid authored Automation document")?;
-    if heads
-        .iter()
-        .any(|hash| raw.get_change_meta_by_hash(hash).is_none())
-    {
-        return Err("Authored Automation change does not extend its base".into());
-    }
-    let changes = raw.get_changes(&heads);
-    if changes.len() != 1 {
-        return Err("Authored Automation admission requires exactly one new change".into());
-    }
-    let change = changes
-        .into_iter()
-        .next()
-        .ok_or("Missing authored Automation change")?;
-    // Automerge can also include the author's previous change, even when an
-    // admitted head already descends from it. Exactly one change is new here.
-    let dependencies: BTreeSet<_> = change.deps().iter().copied().collect();
-    if heads.iter().any(|hash| !dependencies.contains(hash)) {
-        return Err("Authored Automation change must extend every admitted head".into());
-    }
-    let node = ChangeNode {
-        hash: change.hash().to_string(),
-        dependencies: change.deps().iter().map(ToString::to_string).collect(),
-        authority: parse_change_authority_metadata(change.message()),
-        change,
-    };
-    let record = &input.records[0];
-    if record.signed.payload.hashes != [node.hash.clone()]
-        || !metadata_identity_matches(record, &node)
-        || !automation_provenance_matches(record, &node)
-    {
-        return Err(
-            "Authored Automation change provenance does not match its authorization".into(),
-        );
-    }
-    let context =
-        crate::authorization::ValidatedWorkspaceWriteAuthorizationContext::from_snapshot_causal(
-            &input.snapshot,
-        )?;
-    let needed = HashSet::from([&node.hash]);
-    let proofs =
-        crate::authorization::admit_with_needed_for_causal(record, &context, &needed, false)?;
-    let proof = proofs
-        .into_iter()
-        .next()
-        .ok_or("Missing authored Automation proof")?;
-    if proof.role != WorkspaceRole::Automation {
-        return Err("Authored Automation change requires Automation authority".into());
-    }
-    validate_content(
-        CausalContentChange {
-            workspace_id: &input.snapshot.workspace_id,
-            role: proof.role,
-            person_id: &record.signed.payload.person_id,
-            device_id: &record.signed.payload.device_id,
-            node: &node,
-            raw: &mut Some(raw),
-            document: &input.snapshot.document,
-            root_cache: &mut CausalRootCache::default(),
-        },
-        record,
-    )?;
-    Ok(proof)
 }
 
 /// The basis hash comes from an opaque verified history receiver.
@@ -581,9 +508,9 @@ fn evaluate_causal_admission_inner(
     } else {
         HashSet::new()
     };
-    // Full import can release the document before verifying historical controls.
-    // A retained frontier can reuse it when applying the tail.
-    let mut raw = prefix.as_ref().map(|_| raw);
+    // Only the materialized document can witness a signed control frontier.
+    // Pending bytes below are evidence, not part of this authority graph.
+    let materialized = changes.len();
     let mut seen = changes
         .iter()
         .map(|change| change.hash().to_string())
@@ -634,7 +561,7 @@ fn evaluate_causal_admission_inner(
     if let Some(prefix) = &prefix {
         let linear = suffix_linearly_extends_base(&nodes, &by_hash, &prefix.heads)?;
         content.observe_suffix(
-            admission_document(&mut raw, &input.snapshot.document)?.document(),
+            raw.document(),
             &nodes,
             linear,
         )?;
@@ -648,15 +575,15 @@ fn evaluate_causal_admission_inner(
         .iter()
         .filter(|hash| Some(hash.as_str()) != trusted_basis_hash)
         .collect::<HashSet<_>>();
-    let context = if let (Some(document), Some(suffix_hashes)) =
-        (raw.as_mut(), suffix_hashes.as_ref())
-    {
+    let context = if let Some(suffix) = suffix_hashes.as_ref() {
         crate::authorization::ValidatedWorkspaceWriteAuthorizationContext::from_valid_document_causal(
-            &input.snapshot, document, suffix_hashes, &input.records, &needed)?
+            &input.snapshot, &mut raw, suffix, &input.records, &needed)?
     } else {
-        crate::authorization::ValidatedWorkspaceWriteAuthorizationContext::from_snapshot_causal(
-            &input.snapshot,
-        )?
+        let graph = nodes[..materialized].iter()
+            .map(|node| (node.hash.clone(), node.dependencies.clone()))
+            .collect();
+        crate::authorization::ValidatedWorkspaceWriteAuthorizationContext::from_causal_graph(
+            &input.snapshot, &graph)?
     };
     let mut writers = HashMap::new();
     let mut provenance_errors = HashMap::<String, String>::new();
@@ -732,7 +659,6 @@ fn evaluate_causal_admission_inner(
                     device_id: &author.device_id,
                     node,
                     raw: &mut raw,
-                    document: &input.snapshot.document,
                     root_cache: &mut causal_roots,
                 },
                 record,
@@ -849,7 +775,6 @@ fn evaluate_causal_admission_inner(
                         device_id: &author.device_id,
                         node,
                         raw: &mut raw,
-                        document: &input.snapshot.document,
                         root_cache: &mut causal_roots,
                     })?;
                     match rejection {
@@ -886,7 +811,7 @@ fn evaluate_causal_admission_inner(
     }
 
     content.reconcile_history(
-        raw.as_mut().map(AutoCommit::document),
+        Some(raw.document()),
         &mut CausalQuarantine {
             statuses: &mut statuses,
             changes: &by_hash,
@@ -894,8 +819,22 @@ fn evaluate_causal_admission_inner(
         },
     )?;
 
-    // Scoped checks need history, but projection construction does not.
-    drop(raw);
+    let pressure = match &prefix {
+        Some(prefix) => prefix.pressure,
+        None => Some(HistoryPressure { admitted_changes: 0, encoded_bytes: 0 }),
+    };
+    let history_pressure = pressure.map(|mut pressure| {
+        for node in &nodes {
+            if trusted_basis_hash == Some(node.hash.as_str()) ||
+                !matches!(statuses.get(&node.hash), Some(CausalAdmissionStatus::Admitted { .. })) {
+                continue;
+            }
+            pressure.admitted_changes += 1;
+            pressure.encoded_bytes += node.change.raw_bytes().len();
+        }
+        pressure
+    });
+
     // A verified snapshot already contains the exact authorized projection.
     // Replay is required only for excluded/pending changes or move conflicts.
     if !has_pending_bytes
@@ -908,6 +847,7 @@ fn evaluate_causal_admission_inner(
             statuses,
             verified_authorizations,
             input.snapshot.document,
+            history_pressure,
         ));
     }
     let mut authorized = if !has_pending_bytes
@@ -915,9 +855,9 @@ fn evaluate_causal_admission_inner(
             .values()
             .all(|status| matches!(status, CausalAdmissionStatus::Admitted { .. }))
     {
-        AutoCommit::load(&input.snapshot.document)
-            .map_err(|_| "Invalid workspace authority document".to_string())?
+        raw
     } else {
+        drop(raw);
         build_authorized_projection(&nodes, &statuses, &input.snapshot.document, prefix.as_ref())?
     };
     content.reconcile_projection(
@@ -976,6 +916,7 @@ fn evaluate_causal_admission_inner(
         statuses,
         verified_authorizations,
         authorized.save(),
+        history_pressure,
     ))
 }
 
@@ -983,6 +924,7 @@ fn admission_plan(
     statuses: HashMap<String, CausalAdmissionStatus>,
     verified_authorizations: Vec<IncomingWorkspaceChangeAuthorization>,
     authorized_document: Vec<u8>,
+    history_pressure: Option<HistoryPressure>,
 ) -> CausalAdmissionPlan {
     CausalAdmissionPlan {
         decisions: {
@@ -995,6 +937,7 @@ fn admission_plan(
         },
         verified_authorizations,
         authorized_document,
+        history_pressure,
     }
 }
 
@@ -1124,19 +1067,6 @@ fn build_authorized_projection(
         .apply_changes(ordered_changes)
         .map_err(|_| "Unable to rebuild authorized workspace projection".to_string())?;
     Ok(authorized)
-}
-
-fn admission_document<'a>(
-    document: &'a mut Option<AutoCommit>,
-    bytes: &[u8],
-) -> Result<&'a mut AutoCommit, String> {
-    if document.is_none() {
-        *document = Some(
-            AutoCommit::load(bytes)
-                .map_err(|_| "Invalid workspace authority document".to_string())?,
-        );
-    }
-    Ok(document.as_mut().expect("loaded admission document"))
 }
 
 #[cfg(test)]

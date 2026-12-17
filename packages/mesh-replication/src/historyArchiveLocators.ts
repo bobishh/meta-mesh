@@ -9,7 +9,7 @@ export type ArchiveLocatorEntry = { key: string; ciphertextId: string }
 export type ArchiveLocatorPointer = { objectId: string; ciphertextId: string; height: number; count: number; first: string | null; last: string | null }
 export type ArchiveLocatorRoot = { kind: "workspace-history-locator-root"; version: 1; context: ArchiveTreeContext; root: ArchiveLocatorPointer }
 export type ArchiveLocatorWriter = { write(binding: ArchiveEncryptionBinding, bytes: Uint8Array): Promise<SealedArchiveObject>; ensureCurrent(): void | Promise<void> }
-export type ArchiveLocatorReader = { download(ciphertextId: string): Promise<EncryptedArchiveObject>; ensureCurrent(): void | Promise<void> }
+export type ArchiveLocatorReader = { download(ciphertextId: string, maximumBytes?: number): Promise<EncryptedArchiveObject>; ensureCurrent(): void | Promise<void> }
 
 /** Validate detached untrusted routing before any remote read. */
 export function captureArchiveLocatorRoot(input: unknown): ArchiveLocatorRoot {
@@ -154,7 +154,7 @@ export function createLocatedArchiveStore(scope: ArchiveEncryptionScope, root: A
       const id = await captured.lookup(binding)
       if (id === undefined) return undefined
       await captured.ensureCurrent()
-      const encrypted = await captured.download(id); await captured.ensureCurrent()
+      const encrypted = await captured.download(id, maximumBytes); await captured.ensureCurrent()
       const bytes = await openArchiveObject(captured.scope, binding, id, encrypted)
       if (bytes.length > maximumBytes) fail("Located archive object exceeds read limit")
       await captured.ensureCurrent(); return bytes

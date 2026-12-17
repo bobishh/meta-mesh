@@ -330,6 +330,17 @@ function promisifyRequest<T>(req: IDBRequest<T>): Promise<T> {
   })
 }
 
+function retainedRevocationAudit(left: Record<string, unknown>, right: Record<string, unknown>) {
+  const retained = [left, right].flatMap(catalog =>
+    Array.isArray(catalog.revocationBoundaryHistory) ? catalog.revocationBoundaryHistory : [])
+  const audit = [...new Map(retained.map(value => [canonicalJson(value), value])).values()].slice(-32)
+  const superseded = new Set(audit.flatMap(value => {
+    const removed = (value as { removed?: unknown })?.removed
+    return Array.isArray(removed) ? removed.map(record => canonicalJson(record)) : []
+  }))
+  return { audit, superseded }
+}
+
 // Transport timestamps cannot erase verified security records saved by another tab.
 function mergeCredentialSecurity(current: WorkspaceMeshCredential, incoming: WorkspaceMeshCredential): WorkspaceMeshCredential {
   const newer = incoming.epoch > current.epoch || (incoming.epoch === current.epoch && incoming.updatedAt >= current.updatedAt)
@@ -337,14 +348,7 @@ function mergeCredentialSecurity(current: WorkspaceMeshCredential, incoming: Wor
   const left = (current.catalog ?? {}) as Record<string, unknown>
   const right = (incoming.catalog ?? {}) as Record<string, unknown>
   const catalog = { ...(result.catalog as Record<string, unknown> | undefined) }
-  const repairs = [...(Array.isArray(left.revocationBoundaryHistory) ? left.revocationBoundaryHistory : []),
-    ...(Array.isArray(right.revocationBoundaryHistory) ? right.revocationBoundaryHistory : [])]
-  const repairByKey = new Map(repairs.map(value => [canonicalJson(value), value]))
-  const revocationBoundaryHistory = [...repairByKey.values()].slice(-32)
-  const superseded = new Set(revocationBoundaryHistory.flatMap(value => {
-    const removed = (value as { removed?: unknown })?.removed
-    return Array.isArray(removed) ? removed.map(record => canonicalJson(record)) : []
-  }))
+  const { audit, superseded } = retainedRevocationAudit(left, right)
   for (const key of ["deviceRevocations", "departures", "revocations"]) {
     if (!Array.isArray(left[key]) && !Array.isArray(right[key])) continue
     const values = [...(Array.isArray(left[key]) ? left[key] : []), ...(Array.isArray(right[key]) ? right[key] : [])]
@@ -353,7 +357,7 @@ function mergeCredentialSecurity(current: WorkspaceMeshCredential, incoming: Wor
     if (unique.size > 512) throw new Error("Too many workspace security records")
     catalog[key] = [...unique.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value)
   }
-  if (revocationBoundaryHistory.length) catalog.revocationBoundaryHistory = revocationBoundaryHistory
+  if (audit.length) catalog.revocationBoundaryHistory = audit
   result.catalog = catalog
   type Grant = { payload: { personId: string; accessEpoch?: number } }
   const oldGrant = current.localGrant as Grant | undefined, nextGrant = incoming.localGrant as Grant | undefined
@@ -456,13 +460,7 @@ function mergeWorkspaceAuthority(
   const leftCatalog = (current.catalog ?? {}) as Record<string, unknown>
   const rightCatalog = (incoming.catalog ?? {}) as Record<string, unknown>
   const catalog = { ...((preferred.catalog ?? {}) as Record<string, unknown>) }
-  const repairedHistory = [...(Array.isArray(leftCatalog.revocationBoundaryHistory) ? leftCatalog.revocationBoundaryHistory : []),
-    ...(Array.isArray(rightCatalog.revocationBoundaryHistory) ? rightCatalog.revocationBoundaryHistory : [])]
-  const uniqueRepairs = [...new Map(repairedHistory.map(value => [canonicalJson(value), value])).values()].slice(-32)
-  const superseded = new Set(uniqueRepairs.flatMap(value => {
-    const removed = (value as { removed?: unknown })?.removed
-    return Array.isArray(removed) ? removed.map(record => canonicalJson(record)) : []
-  }))
+  const { audit, superseded } = retainedRevocationAudit(leftCatalog, rightCatalog)
   const catalogArrayKeys = new Set([...Object.keys(leftCatalog), ...Object.keys(rightCatalog)].filter(key =>
     Array.isArray(leftCatalog[key]) || Array.isArray(rightCatalog[key])))
   for (const key of catalogArrayKeys) {
@@ -473,7 +471,7 @@ function mergeWorkspaceAuthority(
     if (unique.size > 512) throw new Error("Too many workspace security records")
     catalog[key] = [...unique.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value)
   }
-  if (uniqueRepairs.length) catalog.revocationBoundaryHistory = uniqueRepairs
+  if (audit.length) catalog.revocationBoundaryHistory = audit
   if (Object.keys(catalog).length) merged.catalog = catalog
   else delete merged.catalog
 
@@ -667,7 +665,7 @@ export class PeerStore {
 
   async getOrCreateInstanceNodeSecret(instanceId: string): Promise<Uint8Array> {
     if (!instanceId || instanceId.length > MAX_STRING_LENGTH) throw new Error("Invalid mesh instanceId")
-    return this.getOrCreateNamedNodeSecret(`instance:${instanceId}`, instanceId === "slot-0" ? NODE_SECRET_KEY : undefined)
+    return this.getOrCreateNamedNodeSecret(`instance:${instanceId}`)
   }
 
   async nextInstanceAdvertisementSequence(instanceId: string): Promise<number> {
@@ -682,18 +680,10 @@ export class PeerStore {
     })
   }
 
-  private async getOrCreateNamedNodeSecret(key: string, fallbackKey?: string): Promise<Uint8Array> {
+  private async getOrCreateNamedNodeSecret(key: string): Promise<Uint8Array> {
     const existing = await this.runTx([STORE_NODE], "readonly", async tx => {
       const store = tx.objectStore(STORE_NODE)
       const record = await promisifyRequest<{ key: string; secret: Uint8Array }>(store.get(key))
-      const fallback = fallbackKey
-        ? await promisifyRequest<{ key: string; secret: Uint8Array }>(store.get(fallbackKey))
-        : undefined
-      if (fallback?.secret) {
-        validateNodeSecret(fallback.secret)
-        if (!record?.secret || !new Uint8Array(record.secret).every((byte, index) => byte === fallback.secret[index])) return null
-        return new Uint8Array(fallback.secret)
-      }
       if (!record?.secret) return null
       validateNodeSecret(record.secret)
       return new Uint8Array(record.secret)
@@ -708,15 +698,11 @@ export class PeerStore {
     return this.runTx([STORE_NODE], "readwrite", async (tx) => {
       const store = tx.objectStore(STORE_NODE)
       const current = await promisifyRequest<{ key: string; secret: Uint8Array }>(store.get(key))
-      const fallback = fallbackKey
-        ? await promisifyRequest<{ key: string; secret: Uint8Array }>(store.get(fallbackKey))
-        : undefined
-      if (fallback?.secret) validateNodeSecret(fallback.secret)
-      if (current?.secret && !fallback?.secret) {
+      if (current?.secret) {
         validateNodeSecret(current.secret)
         return new Uint8Array(current.secret)
       }
-      const storedSecret = fallback?.secret ? new Uint8Array(fallback.secret) : new Uint8Array(newSecret)
+      const storedSecret = new Uint8Array(newSecret)
 
       await promisifyRequest(
         store.put({
@@ -741,7 +727,7 @@ export class PeerStore {
     })
   }
 
-  /** One coherent read for selected boards; legacy authority is projected without migration writes. */
+  /** One coherent read for selected boards. */
   async readWorkspaceAuthorization(workspaceIds: readonly string[]): Promise<WorkspaceAuthorizationSnapshot[]> {
     if (!Array.isArray(workspaceIds) || !workspaceIds.length || workspaceIds.length > 512 ||
         workspaceIds.some(id => typeof id !== "string" || !id || id.length > MAX_STRING_LENGTH) ||
@@ -762,8 +748,7 @@ export class PeerStore {
         validateWorkspaceAuthority(storedAuthority)
         if (storedAuthority.workspaceId !== workspaceId) throw new Error("Stored workspace authority binding is invalid")
       }
-      return structuredClone({ workspaceId, credential,
-        authority: storedAuthority ?? (credential ? authorityFromCredential(credential) : null) })
+      return structuredClone({ workspaceId, credential, authority: storedAuthority ?? null })
     })))
   }
 
@@ -783,60 +768,21 @@ export class PeerStore {
     })
   }
 
-  /**
-   * Replaces one owner's revocation generation after the caller verifies every
-   * old signature and signs higher-epoch replacements against an admitted doc.
-   * CAS and both credential projections commit in one transaction.
-   */
-  async replaceWorkspaceRevocationGeneration(input: {
-    workspaceId: string
-    personId: string
-    expected: unknown[]
-    replacements: unknown[]
-  }): Promise<WorkspaceMeshCredential> {
-    const { workspaceId, personId, expected, replacements } = input
-    if (!workspaceId || !personId || !expected.length || !replacements.length ||
-      expected.length > 128 || replacements.length > 32) throw new Error("Invalid revocation boundary repair")
-    return this.runTx([STORE_NODE, STORE_AUTHORITY], "readwrite", async tx => {
-      const store = tx.objectStore(STORE_NODE)
-      const key = `${WORKSPACE_CREDENTIAL_PREFIX}${workspaceId}`
-      const entry = await promisifyRequest<{ key: string; credential: WorkspaceMeshCredential } | undefined>(store.get(key))
-      if (!entry) throw new Error("Workspace credential disappeared during revocation boundary repair")
-      const current = entry.credential
-      validateWorkspaceCredential(current)
-      const catalog = (current.catalog ?? {}) as Record<string, unknown>
-      const records = Array.isArray(catalog.revocations) ? catalog.revocations : []
-      const currentTarget = records.filter(value => (value as { payload?: { personId?: unknown } })?.payload?.personId === personId)
-      if (canonicalJson(currentTarget) !== canonicalJson(expected))
-        throw new Error("Workspace revocations changed during boundary repair")
-      const payloadOf = (value: unknown) => (value as { payload?: Record<string, unknown> } | null)?.payload
-      const oldEpochs = expected.map(value => payloadOf(value)?.epoch)
-      if (expected.some(value => {
-        const payload = payloadOf(value)
-        return !payload || payload.workspaceId !== workspaceId || payload.personId !== personId ||
-          payload.ownerPersonId !== current.ownerPersonId || !Number.isSafeInteger(payload.epoch)
-      })) throw new Error("Invalid expected revocation generation")
-      if (replacements.some(value => {
-        const payload = payloadOf(value)
-        return !payload || payload.workspaceId !== workspaceId || payload.personId !== personId ||
-          payload.ownerPersonId !== current.ownerPersonId || !Number.isSafeInteger(payload.epoch) ||
-          (payload.epoch as number) <= Math.max(...oldEpochs as number[])
-      })) throw new Error("Replacement revocation must advance the same generation")
-      const history = Array.isArray(catalog.revocationBoundaryHistory) ? catalog.revocationBoundaryHistory : []
-      const updatedAt = new Date().toISOString()
-      const next: WorkspaceMeshCredential = {
-        ...current,
-        updatedAt,
-        catalog: {
-          ...catalog,
-          revocations: [...records.filter(value => (value as { payload?: { personId?: unknown } })?.payload?.personId !== personId), ...replacements],
-          revocationBoundaryHistory: [...history, { personId, removed: expected, replacements, repairedAt: updatedAt }].slice(-32),
-        },
+  /** Create a transport-only projection without rewriting signed authority. */
+  async putWorkspaceCredentialProjection(credential: WorkspaceMeshCredential): Promise<void> {
+    validateWorkspaceCredential(credential)
+    await this.runTx([STORE_NODE, STORE_AUTHORITY], "readwrite", async tx => {
+      const authority = await promisifyRequest<WorkspaceAuthorityRecord | undefined>(tx.objectStore(STORE_AUTHORITY).get(credential.workspaceId))
+      if (!authority || canonicalJson(authority) !== canonicalJson(authorityFromCredential(credential))) {
+        throw new Error("Workspace transport projection does not match signed authority")
       }
-      validateWorkspaceCredential(next)
-      await promisifyRequest(store.put({ key, credential: structuredClone(next) }))
-      await putAuthorityIfNewer(tx.objectStore(STORE_AUTHORITY), authorityFromCredential(next))
-      return structuredClone(next)
+      const store = tx.objectStore(STORE_NODE)
+      const key = `${WORKSPACE_CREDENTIAL_PREFIX}${credential.workspaceId}`
+      const existing = await promisifyRequest<{ key: string; credential: WorkspaceMeshCredential } | undefined>(store.get(key))
+      if (existing && existing.credential.transportSecret !== credential.transportSecret) throw new Error("Workspace transport projection changed")
+      if (!existing || canonicalJson(existing.credential) !== canonicalJson(credential)) {
+        await promisifyRequest(store.put({ key, credential: structuredClone(credential) }))
+      }
     })
   }
 
@@ -892,18 +838,15 @@ export class PeerStore {
 
   async getWorkspaceAuthority(workspaceId: string): Promise<WorkspaceAuthorityRecord | null> {
     if (!workspaceId) throw new Error("Invalid workspaceId")
-    const authority = await this.runTx([STORE_AUTHORITY], "readonly", async tx =>
-      promisifyRequest<WorkspaceAuthorityRecord | undefined>(tx.objectStore(STORE_AUTHORITY).get(workspaceId)))
-    if (authority) {
-      validateWorkspaceAuthority(authority)
-      return structuredClone(authority)
-    }
-    // Lazy v1 migration: copy authority before any transport cleanup can remove it.
-    const credential = await this.getWorkspaceCredential(workspaceId)
-    if (!credential) return null
-    const migrated = authorityFromCredential(credential)
-    await this.putWorkspaceAuthority(migrated)
-    return migrated
+    return this.runTx([STORE_AUTHORITY], "readonly", async tx => {
+      const authority = await promisifyRequest<WorkspaceAuthorityRecord | undefined>(tx.objectStore(STORE_AUTHORITY).get(workspaceId))
+      if (authority) {
+        validateWorkspaceAuthority(authority)
+        if (authority.workspaceId !== workspaceId) throw new Error("Stored workspace authority binding is invalid")
+        return structuredClone(authority)
+      }
+      return null
+    })
   }
 
   async putWorkspaceAuthority(authority: WorkspaceAuthorityRecord): Promise<void> {
@@ -921,6 +864,19 @@ export class PeerStore {
 
     await this.runTx([STORE_AUTHORITY], "readwrite", async tx => {
       await putAuthorityIfNewer(tx.objectStore(STORE_AUTHORITY), authority)
+    })
+  }
+
+  /** Publish an SDK-verified projection without normalizing its signed authority. */
+  async compareAndSetVerifiedWorkspaceAuthority(previous: WorkspaceAuthorityRecord | null, projected: WorkspaceAuthorityRecord): Promise<void> {
+    validateWorkspaceAuthority(projected)
+    if (previous && previous.workspaceId !== projected.workspaceId) throw new Error("Workspace authority scope changed")
+    await this.runTx([STORE_AUTHORITY], "readwrite", async tx => {
+      const store = tx.objectStore(STORE_AUTHORITY)
+      const current = await promisifyRequest<WorkspaceAuthorityRecord | undefined>(store.get(projected.workspaceId))
+      if (canonicalJson(current ?? null) === canonicalJson(projected)) return
+      if (canonicalJson(current ?? null) !== canonicalJson(previous)) throw new Error("Workspace authority projection changed")
+      await promisifyRequest(store.put(structuredClone(projected)))
     })
   }
 
@@ -1153,19 +1109,12 @@ export class PeerStore {
   /** Removes active transport state while preserving durable signed authority and the local document. */
   async removeWorkspaceMeshData(workspaceId: string): Promise<void> {
     if (typeof workspaceId !== "string" || !workspaceId) throw new Error("Invalid workspaceId")
-    await this.runTx([STORE_PEERS, STORE_NODE, STORE_AUTHORITY], "readwrite", async tx => {
+    await this.runTx([STORE_PEERS, STORE_NODE], "readwrite", async tx => {
       const peers = tx.objectStore(STORE_PEERS)
       const items = await promisifyRequest<WorkspacePeerRecord[]>(peers.index(INDEX_PEERS_WORKSPACE).getAll(workspaceId))
       for (const item of items) await promisifyRequest(peers.delete([item.workspaceId, item.deviceId]))
       const node = tx.objectStore(STORE_NODE)
       const key = `${WORKSPACE_CREDENTIAL_PREFIX}${workspaceId}`
-      const active = await promisifyRequest<{ key: string; credential: WorkspaceMeshCredential } | undefined>(node.get(key))
-      if (active) {
-        validateWorkspaceCredential(active.credential)
-        const authorityStore = tx.objectStore(STORE_AUTHORITY)
-        const authority = authorityFromCredential(active.credential)
-        await putAuthorityIfNewer(authorityStore, authority)
-      }
       await promisifyRequest(node.delete(key))
       await promisifyRequest(node.delete(`${PENDING_OWNERSHIP_TRANSFER_PREFIX}${workspaceId}`))
     })

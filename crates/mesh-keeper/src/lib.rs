@@ -1,5 +1,7 @@
 //! An always-on replica with an optional application-owned HTTP/SSR adapter.
 
+#[cfg(feature = "cli")]
+pub mod cli;
 mod pairing;
 mod provisioning;
 

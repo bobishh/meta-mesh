@@ -169,7 +169,7 @@ impl KeeperProvisioning {
         Ok(json!({
             "workspaceId": self.authority.workspace_id,
             "peer": peer,
-            "capabilities": ["iroh-gossip-v1", "automerge-sync-v1", "device-revocation-v1"],
+            "capabilities": ["workspace-engine-v1", "device-revocation-v1"],
         }))
     }
 }

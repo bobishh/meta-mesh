@@ -48,17 +48,9 @@ it("Given a concurrent credential and authority replacement, when reading select
   expect((await store.readWorkspaceAuthorization(["board-a"]))[0]?.authority?.epoch).toBe(2)
 })
 
-it("Given a credential predating the authority store, when its snapshot is read, then derive authority without migration writes and retain caller selection order", async () => {
-  const factory = new IDBFactory(), name = `authorization-legacy-${crypto.randomUUID()}`, store = new PeerStore(name, factory)
+it("Given current workspace authority, when its snapshot is read, then retain caller selection order without writes", async () => {
+  const factory = new IDBFactory(), name = `authorization-${crypto.randomUUID()}`, store = new PeerStore(name, factory)
   await store.putWorkspaceCredential(credential("board-a"))
-  const opened = factory.open(name)
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    opened.onsuccess = () => resolve(opened.result)
-    opened.onerror = () => reject(opened.error)
-  })
-  const tx = db.transaction(STORE_AUTHORITY, "readwrite")
-  tx.objectStore(STORE_AUTHORITY).delete("board-a")
-  await new Promise<void>((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error) })
   const put = vi.spyOn(IDBObjectStore.prototype, "put"), remove = vi.spyOn(IDBObjectStore.prototype, "delete")
   const transactions = vi.spyOn(IDBDatabase.prototype, "transaction")
   const result = await store.readWorkspaceAuthorization(["missing", "board-a"])
@@ -69,7 +61,6 @@ it("Given a credential predating the authority store, when its snapshot is read,
   expect(transactions.mock.calls).toEqual([[[STORE_NODE, STORE_AUTHORITY], "readonly"]])
   result[1]!.credential!.transportSecret = "caller mutation"
   expect((await store.readWorkspaceAuthorization(["board-a"]))[0]?.credential?.transportSecret).toBe("secret")
-  db.close()
 })
 
 it.each([[], ["board-a", "board-a"], [""], ["x".repeat(257)], Array.from({ length: 513 }, (_, index) => `board-${index}`)].map(ids => ({ ids })))(

@@ -5,8 +5,8 @@ use meta_mesh_core::{
     IncomingWorkspaceChangeAuthorization, WorkspaceWriteAuthorizationSnapshot,
     authorization::verify_workspace_change_signature,
     causal_admission::{
-        CausalAdmissionInput, CausalAdmissionPlan, CausalAdmissionStatus, evaluate_causal_history,
-        validate_evidence_limits,
+        CausalAdmissionDecision, CausalAdmissionInput, CausalAdmissionPlan, CausalAdmissionStatus,
+        evaluate_causal_history, validate_evidence_limits,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,8 @@ pub struct Changes {
     pub baselines: Vec<crate::HistoryBaseline>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub departure: Option<meta_mesh_core::authorization::WorkspaceDepartureEvidence>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub departure_blobs: Vec<meta_mesh_core::blob::BlobDescriptor>,
 }
 
 impl Changes {
@@ -35,17 +37,6 @@ impl Changes {
         }
         Ok(blake3::hash(&bytes).to_hex().to_string())
     }
-
-    pub(crate) fn change_hashes(&self) -> Result<Vec<String>, String> {
-        self.changes
-            .iter()
-            .map(|bytes| {
-                Change::try_from(bytes.as_slice())
-                    .map(|change| change.hash().to_string())
-                    .map_err(|error| error.to_string())
-            })
-            .collect()
-    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -54,8 +45,18 @@ pub(crate) struct Replica {
     proofs: Vec<IncomingWorkspaceChangeAuthorization>,
     pending: Vec<Vec<u8>>,
     pub(crate) admitted: Vec<u8>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub(crate) history_pressure: Option<meta_mesh_core::causal_admission::HistoryPressure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) review_decisions: Option<Vec<CausalAdmissionDecision>>,
     #[serde(default)]
     awaiting_authority_history: bool,
+}
+
+pub(crate) struct ReceivedChanges {
+    pub(crate) plan: Option<CausalAdmissionPlan>,
+    pub(crate) hashes: BTreeSet<String>,
+    pub(crate) new_hashes: BTreeSet<String>,
 }
 
 impl Replica {
@@ -79,33 +80,23 @@ impl Replica {
             proofs: vec![],
             pending: vec![],
             admitted: AutoCommit::new().save(),
+            history_pressure: None,
+            review_decisions: None,
             awaiting_authority_history: true,
         }
     }
 
-    pub(crate) fn import_signed_history<A: AppAuthority>(
+    pub(crate) fn admit_signed_history<A: AppAuthority>(
         &mut self,
         proofs: Vec<IncomingWorkspaceChangeAuthorization>,
         app: &mut A,
         archive: &Archive,
         now_ms: u64,
-    ) -> Result<(), String> {
-        let mut source =
-            AutoCommit::load(&self.snapshot.document).map_err(|error| error.to_string())?;
+    ) -> Result<Vec<meta_mesh_core::causal_admission::CausalAdmissionDecision>, String> {
         self.proofs = proofs;
         let plan = self.evaluate(app, archive, now_ms)?;
-        let mut admitted =
-            AutoCommit::load(&plan.authorized_document).map_err(|error| error.to_string())?;
-        if source.get_heads() != admitted.get_heads()
-            || plan
-                .decisions
-                .iter()
-                .any(|decision| !matches!(decision.status, CausalAdmissionStatus::Admitted { .. }))
-        {
-            return Err("Workspace import requires fully admitted signed history".into());
-        }
         self.proofs = plan.verified_authorizations;
-        Ok(())
+        Ok(plan.decisions)
     }
 
     pub(crate) fn signed_frames(
@@ -178,27 +169,62 @@ impl Replica {
         Ok(Changes {
             changes,
             proofs: self.proofs.clone(),
-            baselines: vec![],
-            departure: None,
+            ..Changes::default()
         })
     }
 
-    pub(crate) fn receive<A: AppAuthority>(
+    pub(crate) fn receive<'a, A: AppAuthority>(
         &mut self,
         frame: &Changes,
         app: &mut A,
+        archive: impl FnOnce() -> Result<&'a Archive, String>,
+        now_ms: u64,
+    ) -> Result<ReceivedChanges, String> {
+        frame.id()?;
+        self.admit_changes(frame, app, archive, now_ms)
+    }
+
+    pub(crate) fn receive_signed_history<A: AppAuthority>(
+        &mut self,
+        history: Changes,
+        heads: &[ChangeHash],
+        app: &mut A,
         archive: &Archive,
         now_ms: u64,
-    ) -> Result<(CausalAdmissionPlan, BTreeSet<String>), String> {
-        frame.id()?;
-        self.receive_frames(std::slice::from_ref(frame), app, archive, now_ms)
+    ) -> Result<CausalAdmissionPlan, String> {
+        let retained = self.proofs.len();
+        let received = self.admit_changes(&history, app, || Ok(archive), now_ms)?;
+        let mut admitted = AutoCommit::load(&self.admitted).map_err(|error| error.to_string())?;
+        if heads
+            .iter()
+            .any(|head| admitted.get_change_by_hash(head).is_none())
+        {
+            return Err("Workspace import requires fully admitted signed history".into());
+        }
+        let plan = received
+            .plan
+            .ok_or("Workspace import has no newly admitted history")?;
+        let mut verified = BTreeMap::<_, Vec<_>>::new();
+        for proof in &plan.verified_authorizations {
+            verified
+                .entry(&proof.signed.signature)
+                .or_default()
+                .push(proof);
+        }
+        let additional = self.proofs.split_off(retained);
+        self.proofs.extend(additional.into_iter().filter(|proof| {
+            verified
+                .get(&proof.signed.signature)
+                .is_some_and(|records| records.contains(&proof))
+        }));
+        Ok(plan)
     }
 
     pub(crate) fn exclude_superseded_mirror_changes(
         &mut self,
         frame: &mut Changes,
         superseded: &mut BTreeSet<ChangeHash>,
-        mut archived_root: impl FnMut(ChangeHash) -> bool,
+        mut archived_root: impl FnMut(ChangeHash) -> Result<bool, String>,
     ) -> Result<(), String> {
         let pending = decode_changes(&self.pending)?;
         let incoming = decode_changes(&frame.changes)?;
@@ -206,8 +232,8 @@ impl Replica {
         let mut rejected = Vec::new();
         for change in pending.iter().chain(&incoming) {
             let hash = change.hash();
-            if (change.deps().is_empty() && archived_root(hash))
-                || change.deps().iter().any(|dep| superseded.contains(dep))
+            if change.deps().iter().any(|dep| superseded.contains(dep))
+                || (change.deps().is_empty() && !superseded.contains(&hash) && archived_root(hash)?)
             {
                 rejected.push(hash);
             }
@@ -225,28 +251,37 @@ impl Replica {
                 rejected.extend(children.remove(&hash).into_iter().flatten());
             }
         }
+        let pending_count = self.pending.len();
         retain_current_changes(&mut self.pending, pending, superseded);
+        if self.pending.len() != pending_count {
+            self.review_decisions = None;
+        }
         retain_current_changes(&mut frame.changes, incoming, superseded);
         Ok(())
     }
 
-    pub(crate) fn receive_frames<A: AppAuthority>(
+    fn admit_changes<'a, A: AppAuthority>(
         &mut self,
-        frames: &[Changes],
+        frame: &Changes,
         app: &mut A,
-        archive: &Archive,
+        archive: impl FnOnce() -> Result<&'a Archive, String>,
         now_ms: u64,
-    ) -> Result<(CausalAdmissionPlan, BTreeSet<String>), String> {
+    ) -> Result<ReceivedChanges, String> {
         let mut raw =
             AutoCommit::load(&self.snapshot.document).map_err(|error| error.to_string())?;
+        let pending = decode_changes(&self.pending)?;
+        let pending_hashes = pending.iter().map(Change::hash).collect::<BTreeSet<_>>();
         let mut staged = BTreeMap::new();
         let mut received = BTreeSet::new();
         let mut new_hashes = BTreeSet::new();
         let mut batch = Vec::new();
-        for bytes in frames.iter().flat_map(|frame| &frame.changes) {
+        for bytes in &frame.changes {
             let change = Change::try_from(bytes.as_slice()).map_err(|error| error.to_string())?;
             let hash = change.hash().to_string();
-            if !received.insert(hash.clone()) || raw.get_change_by_hash(&change.hash()).is_some() {
+            if !received.insert(hash.clone())
+                || pending_hashes.contains(&change.hash())
+                || raw.get_change_meta_by_hash(&change.hash()).is_some()
+            {
                 continue;
             }
             let ready = change.deps().iter().all(|dep| {
@@ -261,33 +296,6 @@ impl Replica {
                 staged.insert(hash, change);
             }
         }
-        // Applying the causal prefix as a batch lets Automerge share insertion work.
-        raw.apply_changes(batch)
-            .map_err(|error| error.to_string())?;
-        for bytes in &self.pending {
-            let change = Change::try_from(bytes.as_slice()).map_err(|error| error.to_string())?;
-            if raw.get_change_by_hash(&change.hash()).is_none() {
-                staged.insert(change.hash().to_string(), change);
-            }
-        }
-        // Automerge retains an internal queue. Keep unresolved changes explicitly so
-        // checkpointing an incomplete frame never depends on that queue's format.
-        loop {
-            let ready: Vec<_> = staged
-                .extract_if(.., |_, change| {
-                    change
-                        .deps()
-                        .iter()
-                        .all(|hash| raw.get_change_by_hash(hash).is_some())
-                })
-                .map(|(_, change)| change)
-                .collect();
-            if ready.is_empty() {
-                break;
-            }
-            raw.apply_changes(ready)
-                .map_err(|error| error.to_string())?;
-        }
         let mut proofs = BTreeMap::<_, Vec<_>>::new();
         for proof in &self.proofs {
             proofs
@@ -296,7 +304,7 @@ impl Replica {
                 .push(proof);
         }
         let mut additional_proofs = Vec::new();
-        for proof in frames.iter().flat_map(|frame| &frame.proofs) {
+        for proof in &frame.proofs {
             if proof
                 .grant
                 .as_ref()
@@ -324,19 +332,55 @@ impl Replica {
                 additional_proofs.push(proof.clone());
             }
         }
+        if new_hashes.is_empty()
+            && additional_proofs.is_empty()
+            && self.review_decisions.is_some()
+            && !self.awaiting_authority_history
+        {
+            return Ok(ReceivedChanges {
+                plan: None,
+                hashes: received,
+                new_hashes,
+            });
+        }
+        // Applying the causal prefix as a batch lets Automerge share insertion work.
+        raw.apply_changes(batch)
+            .map_err(|error| error.to_string())?;
+        for change in pending {
+            if raw.get_change_by_hash(&change.hash()).is_none() {
+                staged.insert(change.hash().to_string(), change);
+            }
+        }
+        // Automerge retains an internal queue. Checkpoint unresolved changes explicitly.
+        loop {
+            let ready: Vec<_> = staged
+                .extract_if(.., |_, change| {
+                    change
+                        .deps()
+                        .iter()
+                        .all(|hash| raw.get_change_by_hash(hash).is_some())
+                })
+                .map(|(_, change)| change)
+                .collect();
+            if ready.is_empty() {
+                break;
+            }
+            raw.apply_changes(ready)
+                .map_err(|error| error.to_string())?;
+        }
         self.snapshot.document = raw.save();
         self.pending = staged
             .values()
             .map(|change| change.raw_bytes().to_vec())
             .collect();
         self.proofs.extend(additional_proofs);
-        let plan = self.evaluate(app, archive, now_ms)?;
+        let plan = self.evaluate(app, archive()?, now_ms)?;
         let decisions: BTreeMap<_, _> = plan
             .decisions
             .iter()
             .map(|decision| (decision.hash.as_str(), &decision.status))
             .collect();
-        for hash in new_hashes {
+        for hash in &new_hashes {
             let has_proof = || {
                 self.proofs
                     .iter()
@@ -350,7 +394,11 @@ impl Replica {
                 _ => return Err("Workspace change has no admissible write proof".into()),
             }
         }
-        Ok((plan, received))
+        Ok(ReceivedChanges {
+            plan: Some(plan),
+            hashes: received,
+            new_hashes,
+        })
     }
 
     pub(crate) fn evaluate<A: AppAuthority>(
@@ -375,10 +423,12 @@ impl Replica {
             )?
         {
             validate_evidence_limits(&input)?;
+            self.review_decisions = Some(vec![]);
             return Ok(CausalAdmissionPlan {
                 decisions: vec![],
                 verified_authorizations: vec![],
                 authorized_document: self.admitted.clone(),
+                history_pressure: None,
             });
         }
         let plan = if let Some(basis) = archive.verified() {
@@ -395,7 +445,17 @@ impl Replica {
             evaluate_causal_history(input, app.admission_content())?
         };
         self.awaiting_authority_history = false;
+        self.review_decisions = Some(
+            plan.decisions
+                .iter()
+                .filter(|decision| {
+                    !matches!(decision.status, CausalAdmissionStatus::Admitted { .. })
+                })
+                .cloned()
+                .collect(),
+        );
         self.admitted.clone_from(&plan.authorized_document);
+        self.history_pressure = plan.history_pressure;
         Ok(plan)
     }
 }

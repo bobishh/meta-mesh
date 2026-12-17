@@ -642,8 +642,16 @@ export async function createWorkspaceDeparture(profile: LocalProfile, workspaceI
   return { record, authority: { personId: profile.identity.personId, publicKey: profile.identity.publicKey,
     certificates: signing ? workspaceSignerCertificates(profile, signing) : certificates } }
 }
-export function verifyWorkspaceDeparture(value: WorkspaceDeparture, workspaceId: string): WorkspaceDeparture {
-  return { record: meshRustRuntime().state.verifyWorkspaceDeparture(value.record, workspaceId, value.authority, Date.now()) as WorkspaceDeparture["record"], authority: value.authority }
+export function verifyWorkspaceDeparture(input: unknown, workspaceId: string): WorkspaceDeparture {
+  if (!input || typeof input !== "object" || !("record" in input) || !("authority" in input)) throw new Error("Invalid workspace departure")
+  const { record, authority } = input as WorkspaceDeparture
+  return { record: meshRustRuntime().state.verifyWorkspaceDeparture(record, workspaceId, authority, Date.now()) as WorkspaceDeparture["record"], authority }
 }
 
 export * from "./browserRuntime"
+export { requestPeerArchiveObject, servePeerArchiveObject, copyWorkspaceArchive, extendWorkspaceArchiveRoute, originalArchiveRoute, createLocatedWorkspaceArchiveReader, fetchWorkspaceHistoryBaselineEvidence, encodeWorkspaceArchiveRoute, decodeWorkspaceArchiveRoute, type WorkspaceArchiveRoute } from "./archiveQueries"
+
+export * from "./invitationAuthority"
+export * from "./keeperInvitation"
+
+export * from "./samePersonReceipt"

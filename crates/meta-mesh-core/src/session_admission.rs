@@ -7,7 +7,7 @@ use crate::{
     SignedEnvelope, WorkspaceAuthority, WorkspaceRole, WorkspaceWriteAuthorizationSnapshot,
     authorization::{validate_authority, verified_ownership_chain},
     blob::{BlobDescriptor, range::BlobRange},
-    member::VerifyWorkspaceMemberOptions,
+    member::{VerifiedWorkspaceMember, VerifyWorkspaceMemberOptions},
     validate_mesh_handshake, verify_workspace_member_bundle,
 };
 
@@ -15,6 +15,19 @@ struct SessionAuthority {
     current_owner: WorkspaceAuthority,
     historical_owners: Vec<WorkspaceAuthority>,
     revoked_devices: HashSet<(String, String)>,
+}
+
+/// Verify a grant against the already-validated ownership lineage and return its actual signer authority.
+pub fn verified_workspace_grant_issuer(snapshot: &WorkspaceWriteAuthorizationSnapshot,
+    grant: &crate::WorkspaceGrant, person: &str, now_ms: i128) -> Result<(WorkspaceRole, WorkspaceAuthority), String> {
+    let authority = session_authority(snapshot, now_ms)?;
+    for candidate in std::iter::once(&authority.current_owner).chain(authority.historical_owners.iter()) {
+        let identity = crate::PublicIdentity { person_id: candidate.person_id.clone(), public_key: candidate.public_key.clone(), display_name: String::new() };
+        if let Ok(role) = crate::verify_workspace_grant(grant, &snapshot.workspace_id, person, &identity, &candidate.certificates) {
+            return Ok((role, candidate.clone()));
+        }
+    }
+    Err("Workspace grant issuer is outside verified ownership lineage".into())
 }
 
 /// Verify signed controls without requiring their document history to be present yet.
@@ -150,6 +163,69 @@ pub struct MeshPeerAdmission {
     pub role: WorkspaceRole,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceAccessNotice {
+    pub revocations: Vec<crate::WorkspaceRevocation>,
+    pub device_revocations: Vec<crate::authorization::WorkspaceDeviceRevocationEvidence>,
+    pub departures: Vec<crate::authorization::WorkspaceDepartureEvidence>,
+}
+
+/// A denied probe can return proof of the caller's own removal without sharing any workspace data.
+pub fn mesh_peer_access_notice(
+    handshake: Value,
+    snapshot: &WorkspaceWriteAuthorizationSnapshot,
+    endpoint: &str,
+    now_ms: i128,
+) -> Result<Option<WorkspaceAccessNotice>, String> {
+    let (authority, peer) = verify_mesh_peer_route(handshake, snapshot, endpoint, now_ms)?;
+    let person = &peer.payload.person_id;
+    let device = &peer.payload.device_id;
+    let epoch = peer
+        .grant
+        .as_ref()
+        .map_or(u64::MAX, |grant| grant.payload.effective_access_epoch());
+    let revocations: Vec<_> = snapshot
+        .revocations
+        .iter()
+        .filter(|record| &record.payload.person_id == person && record.payload.epoch >= epoch)
+        .cloned()
+        .collect();
+    let departures: Vec<_> = snapshot
+        .departures
+        .iter()
+        .filter(|record| {
+            &record.record.payload.person_id == person
+                && record.record.payload.access_epoch >= epoch
+        })
+        .cloned()
+        .collect();
+    let device_revocations: Vec<_> = if authority
+        .revoked_devices
+        .contains(&(person.clone(), device.clone()))
+    {
+        snapshot
+            .device_revocations
+            .iter()
+            .filter(|evidence| {
+                &evidence.record.payload.person_id == person
+                    && &evidence.record.payload.device_id == device
+            })
+            .cloned()
+            .collect()
+    } else {
+        vec![]
+    };
+    Ok(
+        (!revocations.is_empty() || !device_revocations.is_empty() || !departures.is_empty())
+            .then_some(WorkspaceAccessNotice {
+                revocations,
+                device_revocations,
+                departures,
+            }),
+    )
+}
+
 #[derive(Default)]
 pub struct MeshAuthenticatedSessions {
     peers: BTreeMap<(String, String), (Value, MeshPeerAdmission)>,
@@ -223,6 +299,100 @@ pub fn admit_mesh_peer(
     admit_mesh_peer_identity(handshake, snapshot, remote_endpoint, now_ms).map(|(peer, _)| peer)
 }
 
+/// A former owner can recover the receipt for the exact accepted transfer.
+/// Receipt recovery grants no access to workspace data.
+pub fn admit_ownership_receipt_peer(
+    handshake: Value,
+    snapshot: &WorkspaceWriteAuthorizationSnapshot,
+    remote_endpoint: &str,
+    transfer: &crate::WorkspaceOwnershipTransfer,
+    now_ms: i128,
+) -> Result<MeshPeerAdmission, String> {
+    let payload = &transfer.payload;
+    if !snapshot.ownership_transfers.contains(transfer)
+        || payload.to_owner_person_id != snapshot.expected_current_owner.person_id
+    {
+        return admit_mesh_peer(handshake, snapshot, remote_endpoint, now_ms);
+    }
+    let authority = session_authority(snapshot, now_ms)?;
+    let previous = authority
+        .historical_owners
+        .iter()
+        .find(|owner| owner.person_id == payload.from_owner_person_id)
+        .ok_or("Workspace transfer signer is not a recorded owner")?;
+    let handshake = validate_mesh_handshake(handshake, Some(&snapshot.workspace_id))?;
+    let verified = verify_workspace_member_bundle(
+        handshake.peer,
+        VerifyWorkspaceMemberOptions {
+            workspace_id: Some(snapshot.workspace_id.clone()),
+            owner_person_id: Some(previous.person_id.clone()),
+            owner_public_key: Some(previous.public_key.clone()),
+            owner_certificates: previous.certificates.clone(),
+            ..Default::default()
+        },
+        now_ms,
+    )?;
+    let device = verified.payload;
+    if device.endpoint != remote_endpoint
+        || device.person_id != previous.person_id
+        || authority
+            .revoked_devices
+            .contains(&(device.person_id.clone(), device.device_id.clone()))
+        || snapshot.revocations.iter().any(|entry| {
+            entry.payload.person_id == device.person_id && entry.payload.epoch >= payload.epoch
+        })
+        || snapshot.departures.iter().any(|entry| {
+            entry.record.payload.person_id == device.person_id
+                && entry.record.payload.access_epoch >= payload.epoch
+        })
+    {
+        return Err("Workspace transfer receipt access is revoked".into());
+    }
+    Ok(MeshPeerAdmission {
+        workspace_id: snapshot.workspace_id.clone(),
+        person_id: device.person_id,
+        device_id: device.device_id,
+        endpoint: device.endpoint,
+        instance_id: device.instance_id,
+        role: verified.role,
+    })
+}
+
+/// Recover only the receipt for an already admitted exact succession claim.
+pub fn admit_succession_receipt_peer(
+    handshake: Value,
+    snapshot: &WorkspaceWriteAuthorizationSnapshot,
+    remote_endpoint: &str,
+    claim: &crate::WorkspaceSuccessionClaim,
+    now_ms: i128,
+) -> Result<MeshPeerAdmission, String> {
+    let payload = &claim.payload;
+    if !snapshot.succession_claims.contains(claim) || payload.to_owner_person_id != snapshot.expected_current_owner.person_id {
+        return Err("Workspace succession receipt is not admitted".into());
+    }
+    let authority = session_authority(snapshot, now_ms)?;
+    let previous = authority.historical_owners.iter().find(|owner| owner.person_id == payload.from_owner_person_id)
+        .ok_or("Workspace succession predecessor is unavailable")?;
+    let handshake = validate_mesh_handshake(handshake, Some(&snapshot.workspace_id))?;
+    if handshake.peer.get("grant") != Some(&serde_json::to_value(&payload.candidate_grant).map_err(|error| error.to_string())?) {
+        return Err("Workspace succession receipt grant differs from claim".into());
+    }
+    let verified = verify_workspace_member_bundle(handshake.peer, VerifyWorkspaceMemberOptions {
+        workspace_id: Some(snapshot.workspace_id.clone()), owner_person_id: Some(previous.person_id.clone()),
+        owner_public_key: Some(previous.public_key.clone()), owner_certificates: previous.certificates.clone(),
+        ..Default::default()
+    }, now_ms)?;
+    let device = verified.payload;
+    if device.endpoint != remote_endpoint || device.person_id != payload.to_owner_person_id ||
+        device.device_id != claim.signer_key_id || authority.revoked_devices.contains(&(device.person_id.clone(), device.device_id.clone())) ||
+        snapshot.revocations.iter().any(|entry| entry.payload.person_id == device.person_id && entry.payload.epoch >= payload.epoch) ||
+        snapshot.departures.iter().any(|entry| entry.record.payload.person_id == device.person_id && entry.record.payload.access_epoch >= payload.epoch) {
+        return Err("Workspace succession receipt access is revoked".into());
+    }
+    Ok(MeshPeerAdmission { workspace_id: snapshot.workspace_id.clone(), person_id: device.person_id,
+        device_id: device.device_id, endpoint: device.endpoint, instance_id: device.instance_id, role: verified.role })
+}
+
 pub fn admit_mesh_blob_range(
     handshake: Value,
     snapshot: &WorkspaceWriteAuthorizationSnapshot,
@@ -249,26 +419,8 @@ fn admit_mesh_peer_identity(
     remote_endpoint: &str,
     now_ms: i128,
 ) -> Result<(MeshPeerAdmission, String), String> {
-    if remote_endpoint.is_empty() {
-        return Err("Missing mesh transport endpoint".into());
-    }
-    let authority = session_authority(snapshot, now_ms)?;
-    let handshake = validate_mesh_handshake(handshake, Some(&snapshot.workspace_id))?;
-    let verified = verify_workspace_member_bundle(
-        handshake.peer,
-        VerifyWorkspaceMemberOptions {
-            workspace_id: Some(snapshot.workspace_id.clone()),
-            owner_person_id: Some(authority.current_owner.person_id.clone()),
-            owner_public_key: Some(authority.current_owner.public_key.clone()),
-            owner_certificates: authority.current_owner.certificates.clone(),
-            owner_history: authority.historical_owners.clone(),
-            ..Default::default()
-        },
-        now_ms,
-    )?;
-    if verified.payload.endpoint != remote_endpoint {
-        return Err("Mesh peer endpoint does not match transport".into());
-    }
+    let (authority, verified) =
+        verify_mesh_peer_route(handshake, snapshot, remote_endpoint, now_ms)?;
     if authority.revoked_devices.contains(&(
         verified.payload.person_id.clone(),
         verified.payload.device_id.clone(),
@@ -306,6 +458,35 @@ fn admit_mesh_peer_identity(
     ))
 }
 
+fn verify_mesh_peer_route(
+    handshake: Value,
+    snapshot: &WorkspaceWriteAuthorizationSnapshot,
+    endpoint: &str,
+    now_ms: i128,
+) -> Result<(SessionAuthority, VerifiedWorkspaceMember), String> {
+    if endpoint.is_empty() {
+        return Err("Missing mesh transport endpoint".into());
+    }
+    let authority = session_authority(snapshot, now_ms)?;
+    let handshake = validate_mesh_handshake(handshake, Some(&snapshot.workspace_id))?;
+    let verified = verify_workspace_member_bundle(
+        handshake.peer,
+        VerifyWorkspaceMemberOptions {
+            workspace_id: Some(snapshot.workspace_id.clone()),
+            owner_person_id: Some(authority.current_owner.person_id.clone()),
+            owner_public_key: Some(authority.current_owner.public_key.clone()),
+            owner_certificates: authority.current_owner.certificates.clone(),
+            owner_history: authority.historical_owners.clone(),
+            ..Default::default()
+        },
+        now_ms,
+    )?;
+    if verified.payload.endpoint != endpoint {
+        return Err("Mesh peer endpoint does not match transport".into());
+    }
+    Ok((authority, verified))
+}
+
 #[cfg(test)]
 mod tests {
     use automerge::{AutoCommit, ROOT, transaction::Transactable};
@@ -318,6 +499,20 @@ mod tests {
         WorkspaceDeviceRevocationPayload, WorkspaceGrant, WorkspaceGrantPayload,
         public_key_from_seed, public_key_id, sign_device_certificate, sign_json_envelope,
     };
+
+    #[test]
+    fn workspace_engine_peers_must_support_device_revocations() {
+        let request = json!({
+            "workspaceId": "board",
+            "peer": {},
+            "capabilities": ["workspace-engine-v1"]
+        });
+        let result = validate_mesh_handshake(request, Some("board"));
+        assert_eq!(
+            result.unwrap_err(),
+            "Peer does not support device revocations; update the app"
+        );
+    }
 
     fn identity(person_seed: &[u8; 32], device_seed: &[u8; 32]) -> (WorkspaceAuthority, String) {
         let public_key = public_key_from_seed(person_seed).unwrap();
@@ -411,7 +606,7 @@ mod tests {
         let bundle = json!({ "advertisement": advertisement, "publicKey": editor.public_key,
             "certificates": editor.certificates, "grant": grant });
         let handshake = json!({ "workspaceId": workspace_id, "peer": bundle,
-            "capabilities": ["iroh-gossip-v1", "automerge-sync-v1", "device-revocation-v1"] });
+            "capabilities": ["workspace-engine-v1", "device-revocation-v1"] });
         let snapshot = WorkspaceWriteAuthorizationSnapshot {
             workspace_id: workspace_id.into(),
             genesis_owner: owner.clone(),

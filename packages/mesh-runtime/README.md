@@ -15,7 +15,7 @@ a device or transfer ownership.
 
 The host supplies its current profile/authority, exact workspace and expected
 owner, and a domain `readSource` callback. The callback returns existing signed
-workspace/history evidence, the exact existing DurableMesh invitation envelope,
+workspace/history evidence, the exact existing workspace invitation envelope,
 optional paired Rusty config and owner proof, and bounded history readers. The
 envelope restores the shared workspace transport secret and authenticated
 persistent peer route through the normal invitation path; reconnect never
@@ -47,11 +47,8 @@ work. Closing a session closes only the transport it owns.
 [Identity and resource access](../../docs/identity-and-resource-access.md) defines
 the shared ownership, offline-revocation and user-flow contract.
 
-## Workspace departure responses
+## Workspace access responses
 
-`BrowserMeshHandshake` hosts may provide `localPeer(credential)` alongside the
-remote peer verifier. The SDK checks both members against the same signed
-revocation/departure policy. A removed local member returns the current signed
-authority response, then closes the candidate without admitting a data session.
-Hosts retain only the credential and signed evidence needed to answer returning
-peers; local UI removal and final-data delivery remain application decisions.
+The WorkspaceEngine verifies each probe against its retained signed workspace
+authority and the authenticated Iroh endpoint. An inactive member receives
+only the signed revocation or departure evidence for that member.

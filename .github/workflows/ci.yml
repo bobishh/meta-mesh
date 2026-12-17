@@ -126,7 +126,13 @@ jobs:
       - name: Verify generated browser WASM API
         run: ./scripts/check-wasm-api.sh
       - run: npm run check
-      - run: npm test
+      - name: Test SDK against native WorkspaceEngine results
+        env:
+          MESH_WORKSPACE_PARITY_FIXTURE: ${{ runner.temp }}/workspace-parity.json
+        run: |
+          cargo run --locked -p meta-mesh-workspace --features wasm,test-support --example workspace_parity > "$MESH_WORKSPACE_PARITY_FIXTURE"
+          ./scripts/build-wasm.sh --workspace-parity
+          npm test
 
   apple-package:
     runs-on: macos-latest

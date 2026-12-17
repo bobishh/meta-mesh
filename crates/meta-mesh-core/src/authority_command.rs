@@ -65,7 +65,6 @@ pub enum AuthorityAction {
     RefreshSuccessionPolicy,
     Publish,
     ReloadCredential,
-    DisconnectRevoked,
     Notify,
     Leave,
     CreatePolicy,
@@ -85,70 +84,28 @@ pub enum AuthorityAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum CatalogMergeAction {
-    Ownership,
-    Revocations,
-    RefreshCredential,
-    Succession,
-    Peers,
-    Notify,
-}
-
-pub fn plan_catalog_merge() -> Vec<CatalogMergeAction> {
-    use CatalogMergeAction as C;
-    vec![
-        C::Ownership,
-        C::Revocations,
-        C::RefreshCredential,
-        C::Succession,
-        C::RefreshCredential,
-        C::Peers,
-        C::Notify,
-    ]
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub enum AuthorityImportAction {
-    ValidateCapabilities,
     DeviceRevocations,
     Departures,
     Revocations,
-    OwnershipTransfers,
     Succession,
     RefreshCredential,
     Peers,
 }
 
-pub fn plan_authority_import(
-    kind: &str,
-    has_revocations: bool,
-    has_transfers: bool,
-) -> Result<Vec<AuthorityImportAction>, String> {
+pub fn plan_invitation_authority_import(has_revocations: bool) -> Vec<AuthorityImportAction> {
     use AuthorityImportAction as I;
-    let mut actions = Vec::new();
-    match kind {
-        "invitation" => {}
-        "handshake" => actions.push(I::ValidateCapabilities),
-        _ => return Err("Invalid authority import".into()),
-    }
-    actions.extend([
+    let mut actions = vec![
         I::DeviceRevocations,
         I::RefreshCredential,
         I::Departures,
         I::RefreshCredential,
-    ]);
-    if kind == "invitation" && has_revocations {
+    ];
+    if has_revocations {
         actions.extend([I::Revocations, I::RefreshCredential]);
     }
-    if kind == "handshake" && has_transfers {
-        actions.push(I::OwnershipTransfers);
-    }
-    actions.extend([I::Succession, I::RefreshCredential]);
-    if kind == "invitation" {
-        actions.push(I::Peers);
-    }
-    Ok(actions)
+    actions.extend([I::Succession, I::RefreshCredential, I::Peers]);
+    actions
 }
 
 pub fn plan_authority_command(
@@ -169,7 +126,6 @@ pub fn plan_authority_command(
                 A::RefreshSuccessionPolicy,
                 A::Publish,
                 A::ReloadCredential,
-                A::DisconnectRevoked,
                 A::Notify,
             ])
         }
@@ -322,21 +278,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn revocation_publishes_before_disconnecting() {
+    fn revocation_publishes_after_merging_signed_evidence() {
         let plan = plan_authority_command(AuthorityCommandInput::Revoke {
             local_person_id: "owner".into(),
             owner_person_id: Some("owner".into()),
         })
         .unwrap();
-        assert!(
-            plan.iter()
-                .position(|step| *step == AuthorityAction::Publish)
-                .unwrap()
-                < plan
-                    .iter()
-                    .position(|step| *step == AuthorityAction::DisconnectRevoked)
-                    .unwrap()
-        );
+        let merged = plan
+            .iter()
+            .position(|step| *step == AuthorityAction::MergeRevocation)
+            .unwrap();
+        let published = plan
+            .iter()
+            .position(|step| *step == AuthorityAction::Publish)
+            .unwrap();
+        assert!(merged < published);
     }
 
     #[test]

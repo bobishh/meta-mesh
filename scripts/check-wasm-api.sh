@@ -19,9 +19,9 @@ stable_api() {
 }
 
 cd "$repo_root"
-for declaration in meta_mesh.d.ts policy/meta_mesh_policy.d.ts
+for declaration in transport-wasm/meta_mesh.d.ts wasm/policy/meta_mesh_policy.d.ts
 do
-  declaration_path="packages/mesh-transport/wasm/$declaration"
+  declaration_path="packages/mesh-transport/$declaration"
   git show "HEAD:$declaration_path" | stable_api > "$tracked_api"
   stable_api < "$declaration_path" > "$generated_api"
   diff -u "$tracked_api" "$generated_api"

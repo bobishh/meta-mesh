@@ -194,7 +194,10 @@ export function createRustyScopeEnrollmentClient(options: RustyScopeEnrollmentCl
     if (featureFlag(service, "scopeManagement") === 1 && !managementCapability && !enrollmentOptions.allowLegacyUnmanagedScope) {
       throw new Error("Current Rusty scope management authority is required")
     }
-    if (expectedPolicyRevision !== undefined && initialRequest.authorization.payload.expectedRevision !== expectedPolicyRevision) {
+    const revision = initialRequest.authorization.payload.expectedRevision
+    // A pinned service that lost the scope can still fence it against future writes.
+    const tombstone = options.scopePurpose === "workspace" && revoked && revision === 0 && enrollmentOptions.requireExactRetry
+    if (expectedPolicyRevision !== undefined && revision !== expectedPolicyRevision && !tombstone) {
       throw new Error("Concurrent Rusty scope policy revision changed; original credentials retained for review")
     }
     await ensureCurrent(managementCapability)

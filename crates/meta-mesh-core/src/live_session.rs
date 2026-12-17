@@ -31,8 +31,6 @@ pub enum LiveSessionAction {
     HandoffRequest(Vec<u8>),
     AutomergeSync(Vec<u8>),
     Snapshot(Vec<u8>),
-    ProofRequest(Vec<u8>),
-    ProofPage(Vec<u8>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,13 +147,6 @@ impl LiveWorkspaceSession {
 
     pub fn receive(&mut self, frame: &[u8]) -> Result<Option<LiveSessionAction>, String> {
         let header = PairingCodec::inspect(frame)?;
-        if matches!(
-            header.frame_type.as_str(),
-            "mesh-proof-request-v1" | "mesh-proof-page-v1"
-        ) && frame.len() > crate::proof_transfer::MAX_PROOF_FRAME_BYTES
-        {
-            return Err("Authorization frame exceeds wire limit".into());
-        }
         let payload = PairingCodec::decode(frame, &header.frame_type, &self.secret)?;
         let action = match header.frame_type.as_str() {
             "mesh-durable-batch" => LiveSessionAction::DurableBatch(payload),
@@ -191,8 +182,6 @@ impl LiveWorkspaceSession {
             "mesh-blob-request-v1" => LiveSessionAction::BlobRequest(payload),
             "mesh-handoff-request" => LiveSessionAction::HandoffRequest(payload),
             "mesh-automerge-sync" => LiveSessionAction::AutomergeSync(payload),
-            "mesh-proof-request-v1" => LiveSessionAction::ProofRequest(payload),
-            "mesh-proof-page-v1" => LiveSessionAction::ProofPage(payload),
             "sync-update" => LiveSessionAction::Snapshot(payload),
             _ => {
                 return Err(format!(
@@ -225,9 +214,6 @@ impl LiveWorkspaceSession {
         use LiveSessionAction as A;
         use LiveSessionEffect as E;
         let effects = match action {
-            A::ProofRequest(_) | A::ProofPage(_) => {
-                return Err("Proof exchange requires scope runtime".into());
-            }
             A::DurableBatch(_) => vec![
                 E::MergeDurableBatch,
                 E::SendSavedAcknowledgement,
@@ -287,13 +273,6 @@ impl LiveWorkspaceSession {
 
     pub fn encode(&self, frame_type: &str, payload: &[u8]) -> Result<Vec<u8>, String> {
         match frame_type {
-            "mesh-proof-request-v1" | "mesh-proof-page-v1" => {
-                let frame = PairingCodec::encode(frame_type, &self.secret, payload)?;
-                if frame.len() > crate::proof_transfer::MAX_PROOF_FRAME_BYTES {
-                    return Err("Authorization frame exceeds wire limit".into());
-                }
-                Ok(frame)
-            }
             "mesh-owner-workspace-offer" if payload.len() > MAX_OWNER_OFFER_BYTES => {
                 Err("Owner workspace offer exceeds size limit".to_string())
             }

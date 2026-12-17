@@ -11,7 +11,7 @@ function chunkUrl(access: RustyReplicaAccess, id: string): string {
 }
 
 export async function putRustyBlobChunk(access: RustyReplicaAccess, id: string, input: Uint8Array,
-  fetcher: RustyFetch = fetch): Promise<void> {
+  fetcher: RustyFetch = fetch): Promise<{ payload: unknown; signature: string; signerKeyId: string }> {
   const bytes = new Uint8Array(input)
   if (bytes.length < 17 || bytes.length > MAX_CIPHERTEXT_BYTES) throw new Error("Invalid Rusty blob chunk size")
   const requestId = encodeBlindBytes(crypto.getRandomValues(new Uint8Array(24)))
@@ -30,6 +30,7 @@ export async function putRustyBlobChunk(access: RustyReplicaAccess, id: string, 
   const key = await crypto.subtle.importKey("raw", keyBytes, "Ed25519", false, ["verify"])
   if (!await crypto.subtle.verify("Ed25519", key, decodeBlindBytes(receipt.signature),
     encoder.encode(`RUSTY/2/${kind}\0${expected}`))) throw new Error("Invalid Rusty blob chunk receipt signature")
+  return receipt
 }
 
 export async function getRustyBlobChunk(access: RustyReplicaAccess, id: string,

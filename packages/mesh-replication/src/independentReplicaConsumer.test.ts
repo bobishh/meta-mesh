@@ -108,6 +108,14 @@ it("verifies exact Rusty receipt scope, epoch, object, pin and request through p
   })).resolves.toEqual(valid)
   expect(uploadRequests[0]!.headers.get("x-rusty-request-id")).toBe("request-00000001")
   expect(JSON.parse(await uploadRequests[0]!.text())).toEqual(object)
+  const objectId = await rustyObjectId(object)
+  const automatic = await receipt(access, pair, object, objectId)
+  await expect(uploadRustyObject(access, object, undefined, 12, async (input, init) => {
+    const request = new Request(input, init)
+    expect(new URL(request.url).pathname.endsWith(`/objects/${objectId}`)).toBe(true)
+    expect(request.headers.get("x-rusty-request-id")).toBe(objectId)
+    return Response.json(automatic)
+  })).resolves.toEqual(automatic)
   for (const changes of [
     { scopeId: "other-scope" },
     { keyEpoch: 3 },

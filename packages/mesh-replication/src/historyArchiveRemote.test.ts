@@ -188,3 +188,15 @@ it("Given mutable inputs during crypto, when uploading, then send captured ciphe
   expect(new Headers(init.headers).get("Authorization")).toBe(`Bearer ${access.writeToken}`)
   expect(canonicalizeJson(signed.payload)).not.toContain(access.writeToken)
 })
+
+it("cancels an oversized archive response while streaming under a plaintext budget", async () => {
+  const f = await fixture()
+  let cancelled = false
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) { controller.enqueue(new Uint8Array(4096)) },
+    cancel() { cancelled = true },
+  })
+  const remote = createArchiveRemote(f.access, { fetch: async () => new Response(body), ensureCurrent: f.ensureCurrent })
+  await expect(remote.download(f.sealed.ciphertextId, 32)).rejects.toThrow(/size limit/)
+  expect(cancelled).toBe(true)
+})

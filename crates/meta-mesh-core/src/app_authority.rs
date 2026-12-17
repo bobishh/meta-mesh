@@ -12,7 +12,7 @@ pub trait AppAuthority {
 
     fn policy_id(&self) -> &'static str;
 
-    fn policy_versions(&self) -> HistoryPolicyVersions<'_> {
+    fn policy_versions(&self) -> HistoryPolicyVersions<'static> {
         HistoryPolicyVersions {
             current: self.policy_id(),
             compatible: &[],

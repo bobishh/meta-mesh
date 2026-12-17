@@ -43,13 +43,8 @@ export type IrohModule = {
   WasmAutomergeSyncEngine?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmAutomergeSyncEngine
   WasmAutomergeDeviceSyncFlow?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmAutomergeDeviceSyncFlow
   WasmMeshBatchDeliveryFlow?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmMeshBatchDeliveryFlow
-  WasmMeshRuntimeState?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmMeshRuntimeState
+  WasmRelayDialPolicy?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmRelayDialPolicy
   WasmMeshLifecycleState?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmMeshLifecycleState
-  WasmGossipLifecycleState?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmGossipLifecycleState
-  WasmMeshSessionLifecycle?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmMeshSessionLifecycle
-  WasmLiveWorkspaceSession?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmLiveWorkspaceSession
-  WasmMeshScopeRuntime?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmMeshScopeRuntime
-  WasmMeshHandshakeFlow?: typeof import("../wasm/policy/meta_mesh_policy.js").WasmMeshHandshakeFlow
 }
 
 export type MeshIngressBudgetProfile = {
@@ -189,6 +184,19 @@ export function meshNetworkConnection(connection: IrohConnection,
   }
   const stream = (value: IrohStream): MeshStream => {
     const reset = value.reset
+    const streamCancellations = new Set<(error: MeshNetworkError) => void>()
+    let resetting: Promise<void> | undefined
+    const resetStream = () => {
+      if (resetting) return resetting
+      const hadPendingReads = streamCancellations.size > 0
+      resetting = meshNetworkIO(Promise.resolve().then(() => reset!.call(value))).catch(async error => {
+        if (hadPendingReads) await close()
+        throw error
+      }).finally(() => { resetting = undefined })
+      const error = new MeshNetworkError("Mesh stream reset")
+      for (const cancel of streamCancellations) cancel(error)
+      return resetting
+    }
     const boundedRead = async (maximumBytes: number | undefined, pairing: boolean | "mixed" | "incremental", prefix?: Uint8Array) => {
       if (maximumBytes !== undefined && (!Number.isInteger(maximumBytes) || maximumBytes < 0 || maximumBytes > 0xffff_ffff)) {
         throw new RangeError("Invalid stream read limit")
@@ -204,6 +212,7 @@ export function meshNetworkConnection(connection: IrohConnection,
       let cancelled: Promise<never> = new Promise(() => {})
       const cancel = (error: MeshNetworkError) => { lease.cancel(error); rejectRead?.(error) }
       cancellations.add(cancel)
+      streamCancellations.add(cancel)
       try {
         await lease.reserve(staged ? headerLimit : pairing === "mixed" ? hardReadLimit : limit, !staged)
         assertOpen()
@@ -251,7 +260,9 @@ export function meshNetworkConnection(connection: IrohConnection,
       finally {
         if (timer) clearTimeout(timer)
         cancellations.delete(cancel)
+        streamCancellations.delete(cancel)
         // Keep the peer lease until transport cancellation has completed.
+        if (resetting) await resetting.catch(() => {})
         if (closing) await closing
         lease.release()
       }
@@ -268,7 +279,7 @@ export function meshNetworkConnection(connection: IrohConnection,
       },
       send: bytes => meshNetworkIO(value.send(bytes)),
       closeSend: () => meshNetworkIO(value.closeSend()),
-      ...(reset ? { reset: () => meshNetworkIO(Promise.resolve().then(() => reset.call(value))) } : {}),
+      ...(reset ? { reset: resetStream } : {}),
     }
   }
   return {

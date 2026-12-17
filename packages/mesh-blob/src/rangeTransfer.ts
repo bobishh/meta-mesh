@@ -1,5 +1,5 @@
 import { decodePairingFrame, encodePairingFrame } from "@meta-uber/mesh-pairing"
-import type { MeshConnection, MeshStream } from "@meta-uber/mesh-transport"
+import { MeshNetworkError, type MeshConnection, type MeshStream } from "@meta-uber/mesh-transport"
 import {
   signEnvelope, verifyDeviceCertificateChain, verifyEnvelope,
   type DeviceCertificate, type LocalProfile, type PublicIdentity, type SignedEnvelope,
@@ -202,7 +202,8 @@ async function readExactly(read: NonNullable<MeshStream["readSome"]>, length: nu
   let received = 0
   while (received < length) {
     const part = await read(length - received)
-    if (!part.length || part.length > length - received) throw new Error("Truncated or oversized blob frame")
+    if (!part.length) throw new MeshNetworkError("Truncated blob frame: stream closed before the frame was complete")
+    if (part.length > length - received) throw new Error("Oversized blob frame")
     bytes.set(part, received)
     received += part.length
   }

@@ -117,7 +117,11 @@ impl RustyWorkspaceClient {
         Ok(self.client.execute(request).await?)
     }
 
-    pub async fn put_chunk(&self, id: &str, ciphertext: &[u8]) -> Result<(), BoxError> {
+    pub async fn put_chunk(
+        &self,
+        id: &str,
+        ciphertext: &[u8],
+    ) -> Result<SignedEnvelope<Value>, BoxError> {
         validate_id(id)?;
         if !(17..=MAX_CHUNK_BYTES).contains(&ciphertext.len()) {
             return Err("Invalid Rusty chunk size".into());
@@ -136,7 +140,8 @@ impl RustyWorkspaceClient {
         let expected = json!({"kind":"blind-blob-chunk-storage-receipt", "version":1, "serviceId":service,
             "scopeId":self.scope_id(), "objectId":id, "ciphertextDigest":digest(ciphertext),
             "policyRevision": self.policy_revision, "requestId":request_id});
-        self.verify_receipt(&receipt, expected, &service)
+        self.verify_receipt(&receipt, expected, &service)?;
+        Ok(receipt)
     }
 
     pub async fn get_chunk(&self, id: &str) -> Result<Option<Vec<u8>>, BoxError> {

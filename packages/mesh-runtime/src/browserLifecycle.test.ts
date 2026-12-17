@@ -17,7 +17,7 @@ describe("BrowserMeshLifecycle", () => {
         })
       },
       shutdown,
-      trace: vi.fn(), reportRestart: vi.fn(), notify: vi.fn(async () => {}), retryChanged: vi.fn(),
+      trace: vi.fn(), reportRestart: vi.fn(), notify: vi.fn(async () => {}),
     })
     const release = vi.fn(async () => {})
 
@@ -36,7 +36,7 @@ describe("BrowserMeshLifecycle", () => {
     const lifecycle = new BrowserMeshLifecycle({
       canStart: async () => false,
       acquireInstance: vi.fn(async () => {}), runOnce, shutdown: vi.fn(async () => {}),
-      trace: vi.fn(), reportRestart: vi.fn(), notify: vi.fn(async () => {}), retryChanged: vi.fn(),
+      trace: vi.fn(), reportRestart: vi.fn(), notify: vi.fn(async () => {}),
     })
 
     await lifecycle.start()
@@ -53,7 +53,7 @@ describe("BrowserMeshLifecycle", () => {
     const lifecycle = new BrowserMeshLifecycle({
       canStart: () => checked,
       acquireInstance, runOnce, shutdown: vi.fn(async () => {}),
-      trace: vi.fn(), reportRestart: vi.fn(), notify: vi.fn(async () => {}), retryChanged: vi.fn(),
+      trace: vi.fn(), reportRestart: vi.fn(), notify: vi.fn(async () => {}),
     })
 
     const starting = lifecycle.start()
@@ -76,7 +76,7 @@ describe("BrowserMeshLifecycle recovery without page reload", () => {
     const notify = vi.fn().mockRejectedValueOnce(new Error("temporary UI notification failure")).mockResolvedValue(undefined)
     const lifecycle = new BrowserMeshLifecycle({
       canStart: async () => true, acquireInstance: async () => {}, runOnce,
-      shutdown: async () => {}, trace: vi.fn(), reportRestart: vi.fn(), notify, retryChanged: vi.fn(),
+      shutdown: async () => {}, trace: vi.fn(), reportRestart: vi.fn(), notify,
     })
     try {
       await lifecycle.start()
@@ -107,7 +107,7 @@ describe("BrowserMeshLifecycle fault sequences", () => {
         if (failedCleanups++ < failures) { order.push("cleanup-failed"); throw new Error("temporary cleanup failure") }
         order.push("cleaned")
       },
-      trace: vi.fn(), reportRestart: vi.fn(), notify: async () => {}, retryChanged: vi.fn(),
+      trace: vi.fn(), reportRestart: vi.fn(), notify: async () => {},
     })
     try {
       await lifecycle.start()
@@ -130,7 +130,7 @@ describe("BrowserMeshLifecycle fault sequences", () => {
     })
     const lifecycle = new BrowserMeshLifecycle({
       canStart: () => checks.shift()!, acquireInstance, runOnce,
-      shutdown: async () => {}, trace: vi.fn(), reportRestart: vi.fn(), notify: async () => {}, retryChanged: vi.fn(),
+      shutdown: async () => {}, trace: vi.fn(), reportRestart: vi.fn(), notify: async () => {},
     })
     const oldStart = lifecycle.start()
     await lifecycle.stop()
@@ -155,7 +155,7 @@ describe("BrowserMeshLifecycle fault sequences", () => {
     })
     const lifecycle = new BrowserMeshLifecycle({
       canStart: async () => true, acquireInstance, runOnce,
-      shutdown: async () => {}, trace: vi.fn(), reportRestart: vi.fn(), notify: async () => {}, retryChanged: vi.fn(),
+      shutdown: async () => {}, trace: vi.fn(), reportRestart: vi.fn(), notify: async () => {},
     })
 
     const staleStart = lifecycle.start()
@@ -184,7 +184,7 @@ describe("BrowserMeshLifecycle fault sequences", () => {
       runOnce: async signal => {
         await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }))
       },
-      shutdown: vi.fn(() => cleanup), trace: vi.fn(), reportRestart: vi.fn(), notify: async () => {}, retryChanged: vi.fn(),
+      shutdown: vi.fn(() => cleanup), trace: vi.fn(), reportRestart: vi.fn(), notify: async () => {},
     })
     await lifecycle.start()
 
@@ -216,7 +216,7 @@ describe("BrowserMeshLifecycle eventual recovery under finite faults", () => {
           connected = false
         },
         shutdown: async () => { if (cleanups++ < cleanupFailures) throw new Error("cleanup unavailable") },
-        trace: vi.fn(), reportRestart: vi.fn(), retryChanged: vi.fn(),
+        trace: vi.fn(), reportRestart: vi.fn(),
       })
       try {
         await lifecycle.start()

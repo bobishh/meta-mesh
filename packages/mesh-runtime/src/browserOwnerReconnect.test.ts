@@ -1,35 +1,18 @@
-import { WasmStateCore } from "@meta-uber/mesh-transport/wasm"
-import * as Automerge from "@automerge/automerge"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BrowserIdentityStore, createIdentityAuthorityView, emptyIdentityProfileState, sha256Base64Url, signEnvelope, toBase64Url,
   type LocalProfile } from "@meta-uber/mesh-identity"
-import { createPeerAdvertisement, createWorkspaceGrant, type OwnerReconnectAdmissionInput, type OwnerReconnectSourceState, type WorkspaceAuthority } from "@meta-uber/mesh-workspace"
+import { createPeerAdvertisement, createWorkspaceGrant, BrowserWorkspaceRuntime, type OwnerReconnectSourceState, type WorkspaceAuthority } from "@meta-uber/mesh-workspace"
 import { installPairingCodec } from "@meta-uber/mesh-pairing"
 
-const runtime = vi.hoisted(() => ({ BrowserNode: { start: vi.fn() }, WasmIngressBudgetProfile: class {} as any }))
+const runtime = vi.hoisted(() => ({ BrowserNode: { start: vi.fn() }, WasmIngressBudgetProfile: class {} }))
 vi.mock("./browserIdentityEnrollment", () => ({ initializeBrowserIdentityRuntime: async () => runtime }))
 
 import { connectBrowserOwnerReconnect, startBrowserOwnerReconnectHost } from "./browserOwnerReconnect"
 
-function admitHistory(input: OwnerReconnectAdmissionInput): boolean {
-  const bytes = input.snapshot.document
-  if (!(bytes instanceof Uint8Array)) return false
-  const doc = Automerge.load(bytes)
-  try {
-    const hashes = Automerge.getAllChanges(doc).map(bytes => Automerge.decodeChange(bytes).hash)
-    const proofs = WasmStateCore.admitWorkspaceChangeAuthorizations(input.records, input.snapshot, hashes, input.nowMs)
-    return Array.isArray(proofs) && proofs.length === hashes.length
-  } catch {
-    return false
-  } finally {
-    Automerge.free(doc)
-  }
-}
-
 class Queue<T> {
   private values: T[] = []
   private waiters: Array<(value: T) => void> = []
-  push(value: T) { const waiter = this.waiters.shift(); waiter ? waiter(value) : this.values.push(value) }
+  push(value: T) { const waiter = this.waiters.shift(); if (waiter) waiter(value); else this.values.push(value) }
   take(): Promise<T> { const value = this.values.shift(); return value === undefined ? new Promise(resolve => this.waiters.push(resolve)) : Promise.resolve(value) }
 }
 
@@ -39,6 +22,8 @@ class PairedStream {
   private incoming = new Queue<Uint8Array | undefined>()
   async send(bytes: Uint8Array) { this.peer?.incoming.push(bytes.slice()) }
   async read() { const bytes = await this.incoming.take(); if (!bytes) throw new Error("stream closed"); return bytes }
+  async readPairingOrRawPrefix() { return this.read() }
+  async readRaw() { return this.read() }
   async readPairingFrame() { return this.read() }
   async closeSend() { this.peer?.incoming.push(undefined) }
   async reset() { PairedStream.resets += 1; this.peer?.incoming.push(undefined) }
@@ -90,7 +75,7 @@ function connectionPair(leftEndpoint: string, rightEndpoint: string): [PairedCon
 }
 
 const nodes = new Map<string, PairedNode>()
-let corruptNextChunk = false
+let corruptNextOffer = false
 let sentWireKinds: string[] = []
 const profile = (name: string) => new BrowserIdentityStore({ storageKey: crypto.randomUUID(), signatureDomain: "MATCH/1" }).bootstrap(name)
 const identityAuthority = (value: LocalProfile): WorkspaceAuthority => ({ personId: value.identity.personId,
@@ -102,11 +87,6 @@ async function sourceFixture() {
   const workspaceId = "workspace-owner-reconnect"
   const scopeId = "rusty-owner-reconnect-scope"
   const ownerRecord = identityAuthority(owner)
-  const document = Automerge.save(Automerge.from({ id: workspaceId, ownerPersonId: owner.identity.personId, title: "Existing" }))
-  const hash = Automerge.getHeads(Automerge.load(document))[0]!
-  const genesis = { signed: await signEnvelope(owner.privateKeys.devicePrivateKey, { kind: "workspace-changes", version: 1,
-    workspaceId, hashes: [hash], personId: owner.identity.personId, deviceId: owner.device.deviceId }, owner.device.deviceId),
-    publicKey: owner.identity.publicKey, certificates: [owner.certificate] }
   const grant = await createWorkspaceGrant(owner, workspaceId, source.identity.personId, "editor")
   const sourceView = await createIdentityAuthorityView(source.identity, { certificates: [source.certificate], revocations: [] },
     emptyIdentityProfileState(source.identity.personId))
@@ -126,23 +106,32 @@ async function sourceFixture() {
     writeToken: "write-owner", policyRevision: 1, workspaceId, keyEpoch: 1, contentKey: toBase64Url(new Uint8Array(32).fill(4)),
     cursor: 0, lastUploaded: "" }
   const ownerStorageAuthorization = await signEnvelope(owner.privateKeys.devicePrivateKey, {
-    kind: "workspace-rusty-access" as const, version: 1 as const, ownerPersonId: owner.identity.personId, workspaceId,
+    kind: "workspace-rusty-access" as const, version: 2 as const, ownerPersonId: owner.identity.personId, workspaceId,
     connection: Object.fromEntries(Object.entries(replicaConfig).filter(([key]) => !["writeToken", "cursor", "lastUploaded"].includes(key))),
+    readTokenHash: await sha256Base64Url(new TextEncoder().encode(replicaConfig.readToken)),
     writeTokenHash: await sha256Base64Url(new TextEncoder().encode(replicaConfig.writeToken)),
+    subjectPersonId: source.identity.personId, subjectPublicKey: source.identity.publicKey, grantId: "fixture-grant",
+    policyEpoch: 1, actions: ["read", "write"], workspaceGrant: grant, scopeAuthority: scopeAuthoritySnapshot,
   }, owner.device.deviceId)
   const state: OwnerReconnectSourceState = {
-    workspace: { id: workspaceId, bytes: toBase64Url(document) },
-    workspaceAuthority: { version: 1, records: [genesis], authority: { genesisOwner: ownerRecord, genesisEpoch: 1,
+    title: "Existing", workspaceAuthority: { genesisOwner: ownerRecord, genesisEpoch: 1,
       currentOwner: ownerRecord, currentEpoch: 1, ownershipTransfers: [], successionClaims: [], revocations: [],
-      deviceRevocations: [], departures: [] } },
-    workspaceAccessSnapshot: { workspaceId, genesisOwner: ownerRecord, genesisEpoch: 1, expectedCurrentOwner: ownerRecord,
-      document, ownershipTransfers: [], successionClaims: [], revocations: [], deviceRevocations: [], departures: [] },
+      deviceRevocations: [], departures: [] },
+    sourcePeer: await createPeerAdvertisement(source, workspaceId, "source-endpoint", {
+      instanceId: "source-workspace-instance", grant, ownerPublicKey: owner.identity.publicKey,
+      ownerCertificates: [owner.certificate],
+    }),
     scopeAuthoritySnapshot, grant, meshEnvelope,
     replicaConfig,
     ownerStorageProof: { authorization: ownerStorageAuthorization, certificates: [owner.certificate] },
-    history: { readBaseline: async () => undefined, readDocument: async () => undefined, readObject: async () => undefined },
   }
-  return { owner, source, ownerView, sourceView, state, workspaceId }
+  const openWorkspace = vi.fn(async () => new BrowserWorkspaceRuntime({ workspace: workspaceId, config: {}, initialSnapshot: null,
+    storage: { read: async () => undefined, compareAndSet: async () => true },
+    blobs: { readRange: async () => undefined, putStream: async () => {} },
+    connect: async () => { throw new Error("This test uses the paired connection") }, handshake: () => ({}),
+    policy: { evaluateWorkspace: () => JSON.stringify({ checkpoint: "{}", effects: [], transferAllowed: true, peerEndpoints: [] }) },
+  }))
+  return { owner, source, ownerView, sourceView, state, workspaceId, openWorkspace }
 }
 
 describe("browser owner reconnect transport", () => {
@@ -150,7 +139,7 @@ describe("browser owner reconnect transport", () => {
   beforeEach(() => {
     nodes.clear()
     PairedStream.resets = 0
-    corruptNextChunk = false
+    corruptNextOffer = false
     sentWireKinds = []
     let nextNode = 0
     runtime.BrowserNode.start.mockImplementation(async () => {
@@ -172,14 +161,14 @@ describe("browser owner reconnect transport", () => {
     restoreCodec = installPairingCodec({
       encode(type, secret, bytes) {
         try {
-          const value = JSON.parse(new TextDecoder().decode(bytes)) as { kind?: unknown; index?: unknown }
-          if (typeof value.kind === "string") {
-            sentWireKinds.push(value.kind)
-            if (corruptNextChunk && value.kind === "owner-reconnect-content-chunk") {
-              value.index = Number(value.index) + 1
-              bytes = new TextEncoder().encode(JSON.stringify(value))
-              corruptNextChunk = false
-            }
+          const value = JSON.parse(new TextDecoder().decode(bytes)) as { kind?: string; payload?: { kind?: string };
+            envelope?: { payload?: { kind?: string } }; content?: { title: string } }
+          const kind = value.envelope?.payload?.kind ?? value.payload?.kind ?? value.kind
+          if (kind) sentWireKinds.push(kind)
+          if (corruptNextOffer && kind === "mesh-owner-reconnect-offer" && value.content) {
+            value.content.title = "Corrupted title"
+            bytes = new TextEncoder().encode(JSON.stringify(value))
+            corruptNextOffer = false
           }
         } catch { /* Signed frames are recorded only when their payload is ordinary JSON. */ }
         const header = new TextEncoder().encode(`${JSON.stringify({ type, secret })}\n`)
@@ -196,19 +185,23 @@ describe("browser owner reconnect transport", () => {
   })
   afterEach(() => restoreCodec?.())
 
-  it("Given an approved current owner, when both endpoints exchange framed streams, then commit receives verified workspace and history reader before receipt", async () => {
+  it("Given an approved current owner, when both endpoints exchange framed streams, then WorkspaceEngine requests run before the owner acknowledges", async () => {
     const f = await sourceFixture()
     const host = await startBrowserOwnerReconnectHost({ profile: f.source, authorityView: f.sourceView,
       origin: "https://app.example", workspaceId: f.workspaceId,
-      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource: async () => f.state })
+      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource: async () => f.state, openWorkspace: f.openWorkspace })
     const committed: string[] = []
-    const result = await connectBrowserOwnerReconnect({ admitHistory, invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
+    const result = await connectBrowserOwnerReconnect({ invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
       approve: async intent => intent.workspaceId === f.workspaceId && intent.sourcePersonId === f.source.identity.personId,
-      commit: async (verified, history) => {
+      commit: async (verified, { connection }) => {
         committed.push(verified.offerDigest)
-        expect(verified.workspace).toEqual(f.state.workspace)
+        expect(verified.title).toBe(f.state.title)
         expect(verified.meshEnvelope).toEqual(f.state.meshEnvelope)
-        expect(await history.readBaseline(f.workspaceId)).toBeUndefined()
+        const stream = await connection.openStream()
+        await stream.send(new TextEncoder().encode(JSON.stringify({ protocol: "meta-mesh-workspace/1",
+          handshake: { workspaceId: f.workspaceId }, after: null })))
+        await stream.closeSend()
+        expect(JSON.parse(new TextDecoder().decode(await stream.readRaw!()))).toMatchObject({ batch: null })
       } })
     await host.done
     expect(result.workspaceId).toBe(f.workspaceId)
@@ -224,15 +217,15 @@ describe("browser owner reconnect transport", () => {
     const sourceState = source as OwnerReconnectSourceState
     const host = await startBrowserOwnerReconnectHost({ profile: f.source, authorityView: f.sourceView,
       origin: "https://app.example", workspaceId: f.workspaceId,
-      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource: async () => sourceState })
+      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource: async () => sourceState, openWorkspace: f.openWorkspace })
     const commit = vi.fn(async verified => {
-      expect(verified.workspace).toEqual(f.state.workspace)
+      expect(verified.title).toBe(f.state.title)
       expect(verified.meshEnvelope).toEqual(f.state.meshEnvelope)
       expect(Object.hasOwn(verified, "replicaConfig")).toBe(false)
       expect(Object.hasOwn(verified, "ownerStorageProof")).toBe(false)
     })
 
-    const result = await connectBrowserOwnerReconnect({ admitHistory, invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
+    const result = await connectBrowserOwnerReconnect({ invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
       approve: async intent => intent.workspaceId === f.workspaceId && intent.scopeId === f.workspaceId, commit })
     await host.done
 
@@ -241,16 +234,17 @@ describe("browser owner reconnect transport", () => {
     await host.close()
   })
 
-  it("Given an unapproved owner request, when approval declines, then host never reads workspace source", async () => {
+  it("Given an unapproved owner request, when approval declines, then the host never opens the workspace runtime", async () => {
     const f = await sourceFixture()
     const readSource = vi.fn(async () => f.state)
     const host = await startBrowserOwnerReconnectHost({ profile: f.source, authorityView: f.sourceView,
       origin: "https://app.example", workspaceId: f.workspaceId,
-      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource })
-    await expect(connectBrowserOwnerReconnect({ admitHistory, invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
+      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource, openWorkspace: f.openWorkspace })
+    await expect(connectBrowserOwnerReconnect({ invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
       approve: async () => false, commit: async () => { throw new Error("must not commit") } })).rejects.toThrow(/declined/i)
     await expect(host.done).rejects.toThrow(/declined/i)
     expect(readSource).toHaveBeenCalledOnce()
+    expect(f.openWorkspace).not.toHaveBeenCalled()
     await host.close()
   })
 
@@ -262,12 +256,12 @@ describe("browser owner reconnect transport", () => {
     const readSource = vi.fn(async () => f.state)
     const host = await startBrowserOwnerReconnectHost({ profile: f.source, authorityView: f.sourceView,
       origin: "https://app.example", workspaceId: f.workspaceId,
-      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource })
-    await expect(connectBrowserOwnerReconnect({ admitHistory, invitation: host.invitation, profile: wrongOwner, authorityView: wrongOwnerView,
+      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource, openWorkspace: f.openWorkspace })
+    await expect(connectBrowserOwnerReconnect({ invitation: host.invitation, profile: wrongOwner, authorityView: wrongOwnerView,
       approve: async () => true, commit: async () => { throw new Error("must not commit") } })).rejects.toThrow()
     expect(readSource).not.toHaveBeenCalled()
     const commit = vi.fn()
-    const result = await connectBrowserOwnerReconnect({ admitHistory, invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
+    const result = await connectBrowserOwnerReconnect({ invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
       approve: async () => true, commit })
     await host.done
     expect(result.workspaceId).toBe(f.workspaceId)
@@ -276,15 +270,15 @@ describe("browser owner reconnect transport", () => {
     await host.close()
   })
 
-  it("Given a valid offer, when a content chunk is corrupted, then commit and receipt do not happen", async () => {
+  it("Given a valid offer, when its signed content is corrupted, then commit and receipt do not happen", async () => {
     const f = await sourceFixture()
     const host = await startBrowserOwnerReconnectHost({ profile: f.source, authorityView: f.sourceView,
       origin: "https://app.example", workspaceId: f.workspaceId,
-      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource: async () => f.state })
-    corruptNextChunk = true
+      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource: async () => f.state, openWorkspace: f.openWorkspace })
+    corruptNextOffer = true
     const commit = vi.fn()
-    await expect(connectBrowserOwnerReconnect({ admitHistory, invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
-      approve: async () => true, commit })).rejects.toThrow(/chunk order mismatch/i)
+    await expect(connectBrowserOwnerReconnect({ invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
+      approve: async () => true, commit })).rejects.toThrow(/content changed/i)
     expect(commit).not.toHaveBeenCalled()
     expect(sentWireKinds).not.toContain("mesh-owner-reconnect-receipt")
     await host.close()
@@ -294,8 +288,8 @@ describe("browser owner reconnect transport", () => {
     const f = await sourceFixture()
     const host = await startBrowserOwnerReconnectHost({ profile: f.source, authorityView: f.sourceView,
       origin: "https://app.example", workspaceId: f.workspaceId,
-      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource: async () => f.state })
-    await expect(connectBrowserOwnerReconnect({ admitHistory, invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
+      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource: async () => f.state, openWorkspace: f.openWorkspace })
+    await expect(connectBrowserOwnerReconnect({ invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
       approve: async () => true, commit: async () => { throw new Error("durable commit failed") } })).rejects.toThrow(/durable commit failed/i)
     expect(sentWireKinds).not.toContain("mesh-owner-reconnect-receipt")
     await host.close()
@@ -309,10 +303,10 @@ describe("browser owner reconnect transport", () => {
     const approvalStarted = new Promise<void>(resolve => { enterApproval = resolve })
     const host = await startBrowserOwnerReconnectHost({ profile: f.source, authorityView: f.sourceView,
       origin: "https://app.example", workspaceId: f.workspaceId,
-      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource: async () => f.state })
+      expectedOwner: { personId: f.owner.identity.personId, publicKey: f.owner.identity.publicKey }, readSource: async () => f.state, openWorkspace: f.openWorkspace })
     const controller = new AbortController()
     const commit = vi.fn()
-    const reconnect = connectBrowserOwnerReconnect({ admitHistory, invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
+    const reconnect = connectBrowserOwnerReconnect({ invitation: host.invitation, profile: f.owner, authorityView: f.ownerView,
       approve: () => { enterApproval(); return approval }, commit, signal: controller.signal })
     await approvalStarted
     controller.abort()

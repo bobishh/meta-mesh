@@ -71,11 +71,6 @@ describe("pairing protocol", () => {
     expect(() => decodePairingFrame(frame, "sync-request", "secret-a")).toThrow("Pairing authorization failed")
   })
 
-  it("Given a mesh handshake, when inspected, then dispatch reads only its framed type and secret", () => {
-    const frame = encodePairingFrame("mesh-handshake-request", "workspace-secret", new Uint8Array([7]))
-    expect(inspectPairingFrame(frame)).toEqual({ type: "mesh-handshake-request", secret: "workspace-secret" })
-  })
-
   it.each([
     "mesh-automerge-sync",
     "mesh-control-sync",
