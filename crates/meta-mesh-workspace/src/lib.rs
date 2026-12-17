@@ -61,7 +61,8 @@ pub struct WorkspaceConfig {
 #[serde(rename_all = "camelCase")]
 pub struct LocalGrantBinding { pub hash: String, pub role: meta_mesh_core::WorkspaceRole, pub epoch: u64 }
 
-fn grant_binding(value: &Value) -> Result<LocalGrantBinding, String> {
+/// Derive checkpoint provenance from a signed grant after peer admission.
+pub fn grant_binding(value: &Value) -> Result<LocalGrantBinding, String> {
     let grant: meta_mesh_core::WorkspaceGrant = serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
     let canonical = meta_mesh_core::identity::canonicalize_json(value)?;
     Ok(LocalGrantBinding { hash: BASE64.encode(Sha256::digest(canonical.as_bytes())), role: grant.payload.role, epoch: grant.payload.effective_access_epoch() })

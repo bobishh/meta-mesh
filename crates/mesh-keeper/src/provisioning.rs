@@ -127,6 +127,7 @@ impl KeeperProvisioning {
             local_device: device,
             local_person: replica.identity.person_id.clone(),
             local_access_epoch: self.grant.payload.effective_access_epoch(),
+            local_grant: Some(meta_mesh_workspace::grant_binding(&handshake["peer"]["grant"])?),
             mirror,
             archive_authority: self.archive_authority,
         };
